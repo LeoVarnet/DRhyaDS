@@ -1,0 +1,6 @@
+argparse
+librosa
+numpy
+matplotlib
+
+pyTMST @ git+https://github.com/martinfouilleul/pyTMST

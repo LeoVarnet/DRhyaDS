@@ -1,0 +1,36 @@
+import venv
+import os
+import sys
+import subprocess
+import argparse
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--second-pass", action="store_true")
+parser.add_argument('env')
+args = parser.parse_args()
+
+scriptPath = os.path.abspath(__file__)
+envPath = os.path.join(os.path.dirname(scriptPath), args.env)
+newPythonExec = os.path.join(envPath, 'bin', 'python')
+activatePath = os.path.join(envPath, 'bin', 'activate')
+
+if not args.second_pass:
+    if sys.prefix == sys.base_prefix:
+        print("* creating venv")
+        envBuilder = venv.EnvBuilder(with_pip=True)
+        envBuilder.create(envPath)
+
+        print("* activating venv")
+        os.system("source \"{}\"/bin/activate".format(envPath))
+        newArgv = [newPythonExec]
+        newArgv.extend(sys.argv)
+        newArgv.append("--second-pass")
+        os.execv(newPythonExec, newArgv)
+    else:
+        print("* already running in a venv. Exiting to make sure we don't mess an existing env. Type 'deactivate' and re-run this script")
+        exit()
+else:
+    print("* running in the venv")
+    print("* setting up dependencies")
+
+    subprocess.check_call([newPythonExec, "-m", "pip", "install", "-r", "requirements.txt"])
