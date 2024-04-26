@@ -4,32 +4,10 @@ import glob
 from pyTMST import AMa_spectrum, f0M_spectrum
 import librosa
 import numpy as np
+from numpy import polynomial as polynomial
+import scipy
 from matplotlib import pyplot as plt
-
-
-corpusDir = "../Corpus test"
-
-files = glob.glob("*.wav", root_dir=corpusDir)
-
-
-AMspectrums = []
-
-for recording in files:
-    print(f"processing file '{recording}'...", end='', flush=True)
-    # load sound and normalize by RMS
-    path = os.path.join(corpusDir, recording)
-    sig, sr = librosa.load(path, sr=None)
-
-    rms = np.sqrt(np.mean(sig*sig))
-    sig /= rms
-
-    AMspec, fc, f_spectra, step = AMa_spectrum(sig, sr)
-    AMspec = np.mean(AMspec, 1)
-
-    AMspectrums.append(AMspec)
-    print("ok")
-
-AMspectrums = np.asarray(AMspectrums)
+import pickle
 
 def smooth_data(d):
     #TODO: better smoothing function
@@ -49,7 +27,7 @@ def find_peaks(d, maxPeaks, minWidth):
             locs.append(i)
 
     peaks = np.array(peaks)
-    locs = np.array(locs)
+    locs = np.array(locs, dtype=np.int64)
     widths = np.empty(locs.shape)
 
     for iloc, loc in enumerate(locs):
@@ -112,45 +90,85 @@ def find_peaks(d, maxPeaks, minWidth):
 
     return (peaks, locs)
 
-smoothedMeanAMspec = smooth_data(10*np.log10(np.mean(AMspectrums, 0)))
+def monotone_minimum(x):
+    r = np.empty(x.shape)
+    i = 0
+    while i < len(x):
+        A = x[i]
+        r[i] = A
+        if x[i+1] - x[i] < 0:
+            while i < len(x)-1 and x[i+1]-x[i] < 0:
+                r[i] = x[i]
+                i = i+1
+        else:
+            while i < len(x) and x[i] >= A:
+                r[i] = A
+                i = i+1
+    return(r)
 
-
-Npeaks = 3
-AMpeaks = np.empty((len(AMspectrums), Npeaks))
-AMlocs = np.empty((len(AMspectrums), Npeaks), dtype=int)
-
-
-for i, AMspec in enumerate(AMspectrums):
-    AMpeaks[i], AMlocs[i] = find_peaks(smooth_data(10*np.log10(AMspec)) - smoothedMeanAMspec, maxPeaks=Npeaks, minWidth=3)
-
-# plt AM spectrums
-
-colors = ['red', 'green', 'blue', 'orange', 'magenta', 'cyan']
-
-# for i, AMspec in enumerate(AMspectrums):
-#     plt.plot(f_spectra, 10*np.log10(AMspec), color=colors[i % len(colors)])
-
-#     plt.plot(f_spectra, smooth_data(10*np.log10(AMspec)) - smoothedMeanAMspec, color=colors[i % len(colors)])
-
-#     plt.scatter(f_spectra[AMlocs[i]], AMpeaks[i], marker=7, color=colors[i % len(colors)])
-#     plt.scatter(f_spectra[AMlocs[i]], AMpeaks[i] + smoothedMeanAMspec[AMlocs[i]], marker=7, color=colors[i % len(colors)])
-
-
-plt.plot(f_spectra, 10*np.log10(AMspectrums[0]), label='AM spectrum', color='red')
-plt.scatter(f_spectra[AMlocs[0]], AMpeaks[0] + smoothedMeanAMspec[AMlocs[0]], marker=7, color='red')
-
-plt.plot(f_spectra, smooth_data(10*np.log10(AMspectrums[0])), label='smoothed AM spectrum')
-
-plt.plot(f_spectra, smooth_data(10*np.log10(AMspectrums[0])) - smoothedMeanAMspec, label='smoothed - mean', color='magenta')
-plt.scatter(f_spectra[AMlocs[0]], AMpeaks[0], marker=7, color='magenta')
+def smoothed_local_minima(x, w):
+    r = scipy.ndimage.minimum_filter1d(x, w, axis=0)
+    return(smooth_data(r))
 
 
 
-
-plt.plot(f_spectra, smoothedMeanAMspec, color='black', label='mean AM spectrum')
-
+corpusPk = "crossling.pk"
 
 
-plt.xscale('log')
-plt.legend()
+print("Loading corpus AM spectrums...", end='', flush=True)
+with open(corpusPk, "rb") as f:
+    corpus = pickle.load(f)
+print("ok")
+
+print("Computing peaks...", end='', flush=True)
+
+fig, axs = plt.subplots(len(corpus.keys()), 2, figsize=(5, 10), layout="constrained")
+
+for langIndex, (lang, specList) in enumerate(corpus.items()):
+    names, f_spectrums, AMspecs = zip(*specList)
+
+
+    AMlocs = []
+
+    for f_spectra, AMspec in zip(f_spectrums, AMspecs):
+
+
+        cutoff = np.nonzero(f_spectra > 100)[0][0]
+
+        f_spectra = f_spectra[:cutoff]
+        AMspec = AMspec[:cutoff]
+        logAMspec = 10*np.log10(AMspec)
+
+        # baseline removal
+        p = polynomial.Polynomial.fit(f_spectra, logAMspec, 5)
+        polyFit = p(f_spectra)
+        flatSpec = logAMspec - polyFit
+
+        # select peaks
+        #peaks, locs = find_peaks(flatSpec, maxPeaks = 3, minWidth=2)
+        locs, prop = scipy.signal.find_peaks(flatSpec, height=0, width=4, prominence=4, wlen=20)
+
+        peaks = prop['peak_heights']
+        prominences = prop['prominences']
+        sortIdx = np.flip(np.argsort(peaks))
+
+        peaks = peaks[sortIdx][0:3]
+        locs = locs[sortIdx][0:3]
+
+        AMlocs.extend(f_spectra[locs])
+
+        axs[langIndex][0].plot(f_spectra, logAMspec)
+        axs[langIndex][0].scatter(f_spectra[locs], peaks - flatSpec[locs] + logAMspec[locs], marker=7, color='red', zorder=len(AMspecs))
+
+        #axs[langIndex][0].plot(f_spectra, flatSpec)
+        #axs[langIndex][0].scatter(f_spectra[locs], peaks, marker=7, color='red', zorder=len(AMspecs))
+
+    axs[langIndex][1].hist(AMlocs, bins=f_spectra)
+
+    axs[langIndex][0].set_title(lang)
+    axs[langIndex][0].set_xscale('log')
+    axs[langIndex][1].set_xscale('log')
+
+print("done")
+
 plt.show()
