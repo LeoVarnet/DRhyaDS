@@ -112,26 +112,10 @@ def smoothed_local_minima(x, w):
 
 
 
-corpusPk = "crossling.pk"
-
-
-print("Loading corpus AM spectrums...", end='', flush=True)
-with open(corpusPk, "rb") as f:
-    corpus = pickle.load(f)
-print("ok")
-
-print("Computing peaks...", end='', flush=True)
-
-fig, axs = plt.subplots(len(corpus.keys()), 2, figsize=(5, 10), layout="constrained")
-
-for langIndex, (lang, specList) in enumerate(corpus.items()):
-    names, f_spectrums, AMspecs = zip(*specList)
-
-
+def plot_peaks(axs, f_spectrums, AMspecs):
     AMlocs = []
 
     for f_spectra, AMspec in zip(f_spectrums, AMspecs):
-
 
         cutoff = np.nonzero(f_spectra > 100)[0][0]
 
@@ -157,13 +141,32 @@ for langIndex, (lang, specList) in enumerate(corpus.items()):
 
         AMlocs.extend(f_spectra[locs])
 
-        axs[langIndex][0].plot(f_spectra, logAMspec)
-        axs[langIndex][0].scatter(f_spectra[locs], peaks - flatSpec[locs] + logAMspec[locs], marker=7, color='red', zorder=len(AMspecs))
+        axs[0].plot(f_spectra, logAMspec)
+        axs[0].scatter(f_spectra[locs], peaks - flatSpec[locs] + logAMspec[locs], marker=7, color='red', zorder=len(AMspecs))
 
-        #axs[langIndex][0].plot(f_spectra, flatSpec)
-        #axs[langIndex][0].scatter(f_spectra[locs], peaks, marker=7, color='red', zorder=len(AMspecs))
+        #axs[0].plot(f_spectra, flatSpec)
+        #axs[0].scatter(f_spectra[locs], peaks, marker=7, color='red', zorder=len(AMspecs))
 
-    axs[langIndex][1].hist(AMlocs, bins=f_spectra)
+    axs[1].hist(AMlocs, bins=f_spectra)
+
+
+corpusPk = "crossling.pk"
+
+print("Loading corpus AM spectrums...", end='', flush=True)
+with open(corpusPk, "rb") as f:
+    corpus = pickle.load(f)
+print("ok")
+
+print("Computing peaks...", end='', flush=True)
+
+
+# plot peaks for all langs
+fig, axs = plt.subplots(len(corpus.keys()), 2, figsize=(5, 10), layout="constrained")
+
+for langIndex, (lang, specList) in enumerate(corpus.items()):
+    names, f_spectrums, AMspecs = zip(*specList)
+
+    plot_peaks(axs[langIndex], f_spectrums, AMspecs)
 
     axs[langIndex][0].set_title(lang)
     axs[langIndex][0].set_xscale('log')
@@ -172,3 +175,7 @@ for langIndex, (lang, specList) in enumerate(corpus.items()):
 print("done")
 
 plt.show()
+
+exit()
+
+#TODO: plot peaks for one language and all methods
