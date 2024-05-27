@@ -1,6 +1,7 @@
 import venv
 import os
 import sys
+import platform
 import subprocess
 import argparse
 
@@ -21,7 +22,11 @@ if not args.second_pass:
         envBuilder.create(envPath)
 
         print("* activating venv")
-        os.system("source \"{}\"/bin/activate".format(envPath))
+        if platform.system() == "Darwin" or platform.system() == "Linux":
+            os.system("source \"{}\"/bin/activate".format(envPath))
+        elif platform.system() == "Windows":
+            os.system(f"{}\\Scripts\\activate")
+
         newArgv = [newPythonExec]
         newArgv.extend(sys.argv)
         newArgv.append("--second-pass")
