@@ -80,6 +80,9 @@ def baseline_remove_smoothed_local_minima(s, options):
 #-------------------------------------------------------------------------------------------------------------------------
 
 def find_peaks_scipy(s, options):
+    """
+        Select peaks based on height, width, or prominence, as computed by scipy.signal.find_peaks
+    """
 
     wlen = options["wlen"]
 
@@ -108,79 +111,9 @@ def find_peaks_scipy(s, options):
 
     return locs, peaks
 
-# def find_peaks(d, maxPeaks, minWidth):
-#     peaks = []
-#     locs = []
-
-#     # find all local maxima
-#     for i in range(len(d)):
-#         if i != 0 and i != len(d)-1 and d[i] > d[i-1] and d[i] >= d[i+1]:
-#             peaks.append(d[i])
-#             locs.append(i)
-
-#     peaks = np.array(peaks)
-#     locs = np.array(locs, dtype=np.int64)
-#     widths = np.empty(locs.shape)
-
-#     for iloc, loc in enumerate(locs):
-#         peak = d[loc]
-
-#         # compute prominence of peaks
-#         leftBound = 0
-#         rightBound = len(d)-1
-
-#         for i in range(loc-1, -1, -1):
-#             if d[i] >= peak:
-#                 leftBound = i
-#                 break
-
-#         for i in range(loc+1, len(d)):
-#             if d[i] >= peak:
-#                 rightBound = i
-#                 break
-
-#         minLeft = np.min(d[leftBound:loc])
-#         minRight = np.min(d[loc:rightBound])
-
-#         refLevel = max(minLeft, minRight)
-#         prominence = peak - refLevel
-
-#         # find crossing with width reference line
-#         widthRef = peak - 0.5*prominence
-
-#         leftCross = 0
-#         rightCross = len(d)-1
-
-#         #TODO: linear interpolation to find the crossing
-#         for i in range(loc-1, -1, -1):
-#             if d[i] <= widthRef:
-#                 leftCross = i
-#                 break
-
-#         for i in range(loc+1, len(d)):
-#             if d[i] <= widthRef:
-#                 rightCross = i
-#                 break
-
-#         widths[iloc] = rightCross - leftCross
-
-#     # prune peaks less than minWidth
-#     cond = widths >= minWidth
-#     peaks = peaks[cond]
-#     locs = locs[cond]
-
-#     # sort peaks and take the first npeaks
-#     sortIndices = np.flip(np.argsort(peaks))
-#     peaks = peaks[sortIndices]
-#     locs = locs[sortIndices]
-
-#     peaks = peaks[0:min(maxPeaks, len(peaks))]
-#     locs = locs[0:min(maxPeaks, len(locs))]
-
-#     peaks = np.pad(peaks, (0, maxPeaks - len(peaks)), constant_values=0)
-#     locs = np.pad(locs, (0, maxPeaks - len(locs)), constant_values=-1)
-
-#     return (peaks, locs)
+#-----------------------------------------
+# Continuous Wavelet Transform method
+#-----------------------------------------
 
 from scipy.signal._peak_finding import _identify_ridge_lines
 from scipy.signal._wavelets import _cwt, _ricker
@@ -214,6 +147,178 @@ def find_peaks_cwt(s, options):
     peaks = s[locs][0:3]
 
     return locs, peaks
+
+#-----------------------------------------
+# Methods proposed by Palshikar, 2009
+#-----------------------------------------
+
+def find_peaks_asd(s, options):
+    """
+        Select peaks based on the average of the signed distance to peak in a given window
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    asd = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        asd[i] = np.mean(p - w)
+
+    sortIdx = np.flip(np.argsort(asd))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+def find_peaks_masdlr(s, options):
+    """
+        Select peaks based on the average of the max signed distances to peak on its left and right
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    masd = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        left = s[start:loc]
+        right = s[loc+1:end]
+        p = s[loc]
+        masd[i] = 0.5*(np.max(p - left) + np.max(p - right))
+
+    sortIdx = np.flip(np.argsort(masd))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+
+def find_peaks_asd(s, options):
+    """
+        Select peaks based on the average of the signed distance to peak in a given window
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    asd = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        asd[i] = np.mean(p - w)
+
+    sortIdx = np.flip(np.argsort(asd))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+
+def find_peaks_sda(s, options):
+    """
+        Select peaks based on the signed distance from average of neighbors
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    sda = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        sda[i] = p - np.mean(w)
+
+    sortIdx = np.flip(np.argsort(sda))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+
+
+def find_peaks_entropy(s, options):
+    """
+        Select peaks based on the difference between the entropy computed with and without the central peak
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    # filter out locs for which we don't have enough neighbours
+    locs = np.array([l for l in locs if l > int(wlen/2) and l < len(s)-int(wlen/2)])
+
+    entropyDiff = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+
+        w0 = s[start:end]
+        w1 = np.concatenate((s[start:loc], s[loc+1:end]))
+        peak = s[loc]
+
+        kernel0 = scipy.stats.gaussian_kde(w0)
+        kernel1 = scipy.stats.gaussian_kde(w1)
+        e0 = scipy.stats.entropy(kernel0(w0))
+        e1 = scipy.stats.entropy(kernel1(w1))
+
+        entropyDiff[i] = e0 - e1
+
+    sortIdx = np.flip(np.argsort(entropyDiff))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+def find_peaks_stddev(s, options):
+    """
+        Select peaks based on peak's number of standard deviations from the mean
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    ndev = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        mean = np.mean(w)
+        std = np.std(w)
+        ndev[i] = (p - mean)/std
+
+    sortIdx = np.flip(np.argsort(ndev))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
 
 #-------------------------------------------------------------------------------------------------------------------------
 # Functions for plotting peaks and peak histograms
@@ -321,24 +426,87 @@ if __name__ == "__main__":
                             })
 
 
+    # plot_peaks_per_language(corpus,
+    #                         "fit5_scipy_width_w4_p4_l20",
+    #                         find_peaks_scipy,
+    #                         {
+    #                             "wlen": 20,
+    #                             "sortBy": "width"
+    #                         },
+    #                         baseline_remove_polyfit,
+    #                         {
+    #                             "polyfitDegree": 5
+    #                         })
+
+    # plot_peaks_per_language(corpus,
+    #                         "fit5_scipy_prom_w4_p4_l20",
+    #                         find_peaks_scipy,
+    #                         {
+    #                             "wlen": 20,
+    #                             "sortBy": "prominence"
+    #                         },
+    #                         baseline_remove_polyfit,
+    #                         {
+    #                             "polyfitDegree": 5
+    #                         })
+
+
+    # plot_peaks_per_language(corpus,
+    #                         "cwt_w_1-100",
+    #                         find_peaks_cwt,
+    #                         {
+    #                             "cwt_widths": range(1, 100)
+    #                         })
+
+    # plot_peaks_per_language(corpus,
+    #                         "fit5_masdlr_w10",
+    #                         find_peaks_masdlr,
+    #                         {
+    #                             "wlen": 10
+    #                         },
+    #                         baseline_remove_polyfit,
+    #                         {
+    #                             "polyfitDegree": 5
+    #                         })
+
+    # plot_peaks_per_language(corpus,
+    #                         "fit5_asd_w10",
+    #                         find_peaks_asd,
+    #                         {
+    #                             "wlen": 10
+    #                         },
+    #                         baseline_remove_polyfit,
+    #                         {
+    #                             "polyfitDegree": 5
+    #                         })
+
     plot_peaks_per_language(corpus,
-                            "fit5_scipy_width_w4_p4_l20",
-                            find_peaks_scipy,
+                            "fit5_sda_w10",
+                            find_peaks_asd,
                             {
-                                "wlen": 20,
-                                "sortBy": "width"
+                                "wlen": 10
                             },
                             baseline_remove_polyfit,
                             {
                                 "polyfitDegree": 5
                             })
 
+    # plot_peaks_per_language(corpus,
+    #                         "fit5_entropy_w10",
+    #                         find_peaks_entropy,
+    #                         {
+    #                             "wlen": 10
+    #                         },
+    #                         baseline_remove_polyfit,
+    #                         {
+    #                             "polyfitDegree": 5
+    #                         })
+
     plot_peaks_per_language(corpus,
-                            "fit5_scipy_prom_w4_p4_l20",
-                            find_peaks_scipy,
+                            "fit5_std_w10",
+                            find_peaks_stddev,
                             {
-                                "wlen": 20,
-                                "sortBy": "prominence"
+                                "wlen": 10
                             },
                             baseline_remove_polyfit,
                             {
@@ -346,12 +514,6 @@ if __name__ == "__main__":
                             })
 
 
-    plot_peaks_per_language(corpus,
-                            "cwt_w_1-100",
-                            find_peaks_cwt,
-                            {
-                                "cwt_widths": range(1, 100)
-                            })
 
 
     # plot_peaks_per_language(corpus,
