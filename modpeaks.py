@@ -150,7 +150,6 @@ def find_peaks_cwt(s, options):
 
 #-----------------------------------------
 # Methods proposed by Palshikar, 2009
-#-----------------------------------------
 
 def find_peaks_asd(s, options):
     """
@@ -293,6 +292,9 @@ def find_peaks_entropy(s, options):
 
     return locs, peaks
 
+# end Palishkar methods
+#--------------------------------
+
 def find_peaks_stddev(s, options):
     """
         Select peaks based on peak's number of standard deviations from the mean
@@ -300,6 +302,9 @@ def find_peaks_stddev(s, options):
     wlen = options["wlen"]
 
     locs, _ = scipy.signal.find_peaks(s)
+
+    # filter out locs for which we don't have enough neighbours
+    locs = np.array([l for l in locs if l > int(wlen/2) and l < len(s)-int(wlen/2)])
 
     ndev = np.empty((len(locs)))
 
@@ -313,6 +318,40 @@ def find_peaks_stddev(s, options):
         ndev[i] = (p - mean)/std
 
     sortIdx = np.flip(np.argsort(ndev))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+
+def find_peaks_iwv(s, options):
+    """
+        Select peaks based on intensity weighted variance
+        (Jarman et al., 2003)
+    """
+    wlen = options["wlen"]
+
+    if wlen % 2 == 0:
+        wlen += 1
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    # filter out locs for which we don't have enough neighbours
+    locs = np.array([l for l in locs if l > int(wlen/2) and l < len(s)-int(wlen/2)])
+
+    ivw = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        m = int(wlen/2)
+
+        ivw[i] = np.sum(w * np.square(np.arange(wlen) - m))/np.sum(w)
+
+    sortIdx = np.argsort(ivw)
 
     locs = locs[sortIdx][0:3]
     peaks = s[locs]
@@ -502,11 +541,22 @@ if __name__ == "__main__":
     #                             "polyfitDegree": 5
     #                         })
 
+    # plot_peaks_per_language(corpus,
+    #                         "fit5_std_w20",
+    #                         find_peaks_stddev,
+    #                         {
+    #                             "wlen": 20
+    #                         },
+    #                         baseline_remove_polyfit,
+    #                         {
+    #                             "polyfitDegree": 5
+    #                         })
+
     plot_peaks_per_language(corpus,
-                            "fit5_std_w10",
-                            find_peaks_stddev,
+                            "fit5_ivw_w21",
+                            find_peaks_iwv,
                             {
-                                "wlen": 10
+                                "wlen": 21
                             },
                             baseline_remove_polyfit,
                             {
