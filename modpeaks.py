@@ -405,7 +405,6 @@ def plot_peaks(axs,
 
     axs[1].hist(AMlocs, bins=f_spectra)
 
-
 def plot_peaks_per_language(corpus,
                             name,
                             find_peaks,
@@ -435,11 +434,208 @@ def plot_peaks_per_language(corpus,
 
     fig.suptitle(name)
 
+
+def plot_peaks_histogram(ax,
+                         f_spectrums,
+                         AMspecs,
+                         find_peaks,
+                         find_options,
+                         baseline_remove = None,
+                         baseline_options = None,
+                         smooth = None,
+                         smooth_options = None):
+    """
+        Plot peak histogram for a set of spectrums (e.g. all spectrum for a given language),
+        using find_peaks method with options
+    """
+    AMlocs = []
+
+    for f_spectra, AMspec in zip(f_spectrums, AMspecs):
+
+        cutoff = np.nonzero(f_spectra > 100)[0][0]
+
+        f_spectra = f_spectra[:cutoff]
+        AMspec = AMspec[:cutoff]
+        logAMspec = 10*np.log10(AMspec)
+        s = logAMspec
+
+        # smooth
+        if smooth != None:
+            s = smooth(s, smooth_options)
+
+        # baseline removal
+        if baseline_remove != None:
+            s = baseline_remove(s, baseline_options)
+
+        # peak selection
+        locs, peaks = find_peaks(s, find_options)
+
+        AMlocs.extend(f_spectra[locs])
+
+    ax.hist(AMlocs, bins=f_spectra)
+
 #-------------------------------------------------------------------------------------------------------------------------
 # Main program
 #-------------------------------------------------------------------------------------------------------------------------
 
 if __name__ == "__main__":
+
+    # Methods / parameters under test
+    methods = [
+        # [
+        #     "fit5_scipy_height_w4_p4_l20",
+        #     find_peaks_scipy,
+        #     {
+        #         "wlen": 20,
+        #         "sortBy": "height"
+        #     },
+        #     baseline_remove_polyfit,
+        #     {
+        #         "polyfitDegree": 5
+        #     }
+        # ],
+
+        # NOTE: different smoothing functions
+        # [
+        #     "mmin_scipy_w4_p4_l20",
+        #     find_peaks_scipy,
+        #     {
+        #         "width": 4,
+        #         "prominence": 4,
+        #         "wlen": 20
+        #     },
+        #     baseline_remove_monotone_minimum
+        # ],
+        # [
+        #     "smooth_scipy_w4_p4_l20",
+        #     find_peaks_scipy,
+        #     {
+        #         "width": 4,
+        #         "prominence": 4,
+        #         "wlen": 20
+        #     },
+        #     baseline_remove_smoothed,
+        #     {
+        #         "wlen": 20
+        #     }
+        # ],
+        # [
+        #     "slmin_scipy_w4_p4_l20",
+        #     find_peaks_scipy,
+        #     {
+        #         "width": 4,
+        #         "prominence": 4,
+        #         "wlen": 20
+        #     },
+        #     baseline_remove_smoothed_local_minima,
+        #     {
+        #         "wlen": 20
+        #     }
+        # ],
+        # [
+        #     "fit5_scipy_width_w4_p4_l20",
+        #     find_peaks_scipy,
+        #     {
+        #         "wlen": 20,
+        #         "sortBy": "width"
+        #     },
+        #     baseline_remove_polyfit,
+        #     {
+        #         "polyfitDegree": 5
+        #     }
+        # ],
+
+        # Palishkar, 2009
+        # [
+        #     "fit5_scipy_prom_w4_p4_l20",
+        #     find_peaks_scipy,
+        #     {
+        #         "wlen": 20,
+        #         "sortBy": "prominence"
+        #     },
+        #     baseline_remove_polyfit,
+        #     {
+        #         "polyfitDegree": 5
+        #     }
+        # ],
+        # [
+        #     "cwt_w_1-100",
+        #     find_peaks_cwt,
+        #     {
+        #         "cwt_widths": range(1, 100)
+        #     }
+        # ],
+        # [
+        #     "fit5_masdlr_w10",
+        #     find_peaks_masdlr,
+        #     {
+        #         "wlen": 10
+        #     },
+        #     baseline_remove_polyfit,
+        #     {
+        #         "polyfitDegree": 5
+        #     }
+        # ],
+        # [
+        #     "fit5_asd_w10",
+        #     find_peaks_asd,
+        #     {
+        #         "wlen": 10
+        #     },
+        #     baseline_remove_polyfit,
+        #     {
+        #         "polyfitDegree": 5
+        #     }
+        # ],
+        # [
+        #     "fit5_sda_w10",
+        #     find_peaks_asd,
+        #     {
+        #         "wlen": 10
+        #     },
+        #     baseline_remove_polyfit,
+        #     {
+        #         "polyfitDegree": 5
+        #     }
+        # ],
+
+
+        # NOTE: these don't work very well at all...
+        [
+            "fit5_entropy_w10",
+            find_peaks_entropy,
+            {
+                "wlen": 10
+            },
+            baseline_remove_polyfit,
+            {
+                "polyfitDegree": 5
+            }
+        ],
+        [
+            "fit5_std_w20",
+            find_peaks_stddev,
+            {
+                "wlen": 20
+            },
+            baseline_remove_polyfit,
+            {
+                "polyfitDegree": 5
+            }
+        ],
+        [
+            "fit5_ivw_w21",
+            find_peaks_iwv,
+            {
+                "wlen": 21
+            },
+            baseline_remove_polyfit,
+            {
+                "polyfitDegree": 5
+            }
+        ]
+    ]
+
     # Load corpus
     corpusPk = "crossling.pk"
     print("Loading corpus AM spectrums...", end='', flush=True)
@@ -450,156 +646,28 @@ if __name__ == "__main__":
     # only keep the first set
     corpus = {k:v for (k,v) in corpus.items() if k not in ["Marathi", "Turkish", "Zulu", "Basque"] }
 
-    # Plot histograms
+    # plot histograms
+    fig, axs = plt.subplots(len(corpus.keys()), len(methods), figsize=(3 * len(methods), 10), layout="constrained")
 
-    plot_peaks_per_language(corpus,
-                            "fit5_scipy_height_w4_p4_l20",
-                            find_peaks_scipy,
-                            {
-                                "wlen": 20,
-                                "sortBy": "height"
-                            },
-                            baseline_remove_polyfit,
-                            {
-                                "polyfitDegree": 5
-                            })
+    for col, method in enumerate(methods):
 
+        name = method[0]
+        args = method[1:]
 
-    # plot_peaks_per_language(corpus,
-    #                         "fit5_scipy_width_w4_p4_l20",
-    #                         find_peaks_scipy,
-    #                         {
-    #                             "wlen": 20,
-    #                             "sortBy": "width"
-    #                         },
-    #                         baseline_remove_polyfit,
-    #                         {
-    #                             "polyfitDegree": 5
-    #                         })
+        print(f"Computing peaks with method {name}...", end='', flush=True)
 
-    # plot_peaks_per_language(corpus,
-    #                         "fit5_scipy_prom_w4_p4_l20",
-    #                         find_peaks_scipy,
-    #                         {
-    #                             "wlen": 20,
-    #                             "sortBy": "prominence"
-    #                         },
-    #                         baseline_remove_polyfit,
-    #                         {
-    #                             "polyfitDegree": 5
-    #                         })
+        for line, (lang, specList) in enumerate(corpus.items()):
+            _, f_spectrums, AMspecs = zip(*specList)
 
+            plot_peaks_histogram(axs[line][col], f_spectrums, AMspecs, *args)
+            axs[line][col].set_xscale('log')
 
-    # plot_peaks_per_language(corpus,
-    #                         "cwt_w_1-100",
-    #                         find_peaks_cwt,
-    #                         {
-    #                             "cwt_widths": range(1, 100)
-    #                         })
+        print("done")
 
-    # plot_peaks_per_language(corpus,
-    #                         "fit5_masdlr_w10",
-    #                         find_peaks_masdlr,
-    #                         {
-    #                             "wlen": 10
-    #                         },
-    #                         baseline_remove_polyfit,
-    #                         {
-    #                             "polyfitDegree": 5
-    #                         })
+    for col, method in enumerate(methods):
+        axs[0][col].set_title(method[0])
 
-    # plot_peaks_per_language(corpus,
-    #                         "fit5_asd_w10",
-    #                         find_peaks_asd,
-    #                         {
-    #                             "wlen": 10
-    #                         },
-    #                         baseline_remove_polyfit,
-    #                         {
-    #                             "polyfitDegree": 5
-    #                         })
-
-    plot_peaks_per_language(corpus,
-                            "fit5_sda_w10",
-                            find_peaks_asd,
-                            {
-                                "wlen": 10
-                            },
-                            baseline_remove_polyfit,
-                            {
-                                "polyfitDegree": 5
-                            })
-
-    # plot_peaks_per_language(corpus,
-    #                         "fit5_entropy_w10",
-    #                         find_peaks_entropy,
-    #                         {
-    #                             "wlen": 10
-    #                         },
-    #                         baseline_remove_polyfit,
-    #                         {
-    #                             "polyfitDegree": 5
-    #                         })
-
-    # plot_peaks_per_language(corpus,
-    #                         "fit5_std_w20",
-    #                         find_peaks_stddev,
-    #                         {
-    #                             "wlen": 20
-    #                         },
-    #                         baseline_remove_polyfit,
-    #                         {
-    #                             "polyfitDegree": 5
-    #                         })
-
-    plot_peaks_per_language(corpus,
-                            "fit5_ivw_w21",
-                            find_peaks_iwv,
-                            {
-                                "wlen": 21
-                            },
-                            baseline_remove_polyfit,
-                            {
-                                "polyfitDegree": 5
-                            })
-
-
-
-
-    # plot_peaks_per_language(corpus,
-    #                         "mmin_scipy_w4_p4_l20",
-    #                         find_peaks_scipy,
-    #                         {
-    #                             "width": 4,
-    #                             "prominence": 4,
-    #                             "wlen": 20
-    #                         },
-    #                         baseline_remove_monotone_minimum)
-
-    # plot_peaks_per_language(corpus,
-    #                         "smooth_scipy_w4_p4_l20",
-    #                         find_peaks_scipy,
-    #                         {
-    #                             "width": 4,
-    #                             "prominence": 4,
-    #                             "wlen": 20
-    #                         },
-    #                         baseline_remove_smoothed,
-    #                         {
-    #                             "wlen": 20
-    #                         })
-
-    # plot_peaks_per_language(corpus,
-    #                         "slmin_scipy_w4_p4_l20",
-    #                         find_peaks_scipy,
-    #                         {
-    #                             "width": 4,
-    #                             "prominence": 4,
-    #                             "wlen": 20
-    #                         },
-    #                         baseline_remove_smoothed_local_minima,
-    #                         {
-    #                             "wlen": 20
-    #                         })
+    for line, lang in enumerate(corpus.keys()):
+        axs[line][0].set_ylabel(lang)
 
     plt.show()
