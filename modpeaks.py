@@ -14,15 +14,17 @@ import pickle
 # Smoothing methods
 #-------------------------------------------------------------------------------------------------------------------------
 
-def avg_AMa(path):
-    sig, sr = librosa.load(path, sr=None)
-
+def avg_AMa_from_signal(sig, sr):
     rms = np.sqrt(np.mean(sig*sig))
     sig /= rms
 
     AMspec, fc, f_spectra, step = AMa_spectrum(sig, sr)
     avgAMa = np.mean(AMspec, 1)
     return (avgAMa, f_spectra)
+
+def avg_AMa(path):
+    sig, sr = librosa.load(path, sr=None)
+    return avg_AMa_from_signal(sig, sr)
 
 def plot_corpus_internal(corpus):
 
@@ -742,7 +744,7 @@ methods = [
     # ]
 ]
 
-def plot_single_spectrum_peaks_for_all_methods(specFreqs, AMspec):
+def plot_single_spectrum_peaks_for_all_methods(title, specFreqs, AMspec):
     """
         Plot the peaks selected by each method on a single spectrum
     """
@@ -755,7 +757,28 @@ def plot_single_spectrum_peaks_for_all_methods(specFreqs, AMspec):
         plot_peaks_on_spectra(axs[line], [specFreqs], [AMspec], *args)
         axs[line].set_title(name)
 
+    fig.suptitle(title);
     plt.show()
+
+def plot_sanity_check_modnoise():
+    sr = 8000
+    n = 4*sr
+    t = np.arange(n)/sr
+    noise = np.random.random(size=(n))*2 - 1
+    mod0 = np.sin(2*3.14159*1*t)
+    mod1 = np.sin(2*3.14159*4*t)
+    mod2 = np.sin(2*3.14159*10*t)
+
+    modf = 0.2
+    sig = noise * (1+modf*mod0) * (1+modf*mod1) * (1+modf*mod2)
+
+    AMspec, freqs = avg_AMa_from_signal(sig, sr)
+
+    plt.plot(t, noise)
+    plt.plot(t, sig)
+    plot_single_spectrum_peaks_for_all_methods("Modulated Noise", freqs, AMspec)
+
+    plt.show();
 
 def plot_method_lang_histograms(corpus):
 
@@ -802,7 +825,7 @@ if __name__ == "__main__":
 
     if args.single:
         freqs, AMspec = process_single(args.input)
-        plot_single_spectrum_peaks_for_all_methods(freqs, AMspec)
+        plot_single_spectrum_peaks_for_all_methods(os.path.basename(args.input), freqs, AMspec)
 
     else:
         if os.path.isdir(args.input):
