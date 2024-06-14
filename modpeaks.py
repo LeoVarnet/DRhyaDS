@@ -1,5 +1,6 @@
 import os
 import glob
+import argparse
 
 from pyTMST import AMa_spectrum, f0M_spectrum
 import librosa
@@ -8,6 +9,74 @@ from numpy import polynomial as polynomial
 import scipy
 from matplotlib import pyplot as plt
 import pickle
+
+#-------------------------------------------------------------------------------------------------------------------------
+# Smoothing methods
+#-------------------------------------------------------------------------------------------------------------------------
+
+def avg_AMa(path):
+    sig, sr = librosa.load(path, sr=None)
+
+    rms = np.sqrt(np.mean(sig*sig))
+    sig /= rms
+
+    AMspec, fc, f_spectra, step = AMa_spectrum(sig, sr)
+    avgAMa = np.mean(AMspec, 1)
+    return (avgAMa, f_spectra)
+
+def plot_corpus_internal(corpus):
+
+    for lang, specList in corpus.items():
+        names, f_spectrums, AMspecs = zip(*specList)
+        f_spectra = f_spectrums[0]
+        avgAMspec = np.mean(AMspecs, axis=0)
+        plt.plot(f_spectra, 20*np.log10(avgAMspec), label=lang)
+
+    plt.xscale('log')
+    plt.legend()
+    plt.show()
+
+def process_single(recording):
+    print(f"processing recording '{recording}'...", end='', flush=True)
+
+    avgAMa, f_spectra = avg_AMa(recording)
+    print("done")
+
+    return f_spectra, avgAMa
+
+def process_corpus(corpusDir):
+
+    result = dict()
+
+    count = len(glob.glob("**/*.wav", root_dir=corpusDir, recursive=True))
+    index = 1
+
+    for lang in [x for x in os.listdir(args.corpus) if x.startswith(".") == False]:
+        print(f"processing lang {lang}:")
+
+        path = corpusDir + '/' + lang
+        files = glob.glob("*.wav", root_dir=path)
+
+        f_spectra = []
+        specList = []
+
+        for recording in files:
+            print(f"[{index}/{count}] processing recording '{recording}'...", end='', flush=True)
+
+            avgAMa, f_spectra = avg_AMa(path + '/' + recording)
+            specList.append((recording, f_spectra, avgAMa))
+            index += 1
+            print("done")
+
+        result[lang] = specList
+
+    return result
+    # if args.plot:
+    #     plot_corpus_internal(result)
+
+    # if args.out:
+    #     with open(args.out, 'wb') as f:
+    #         pickle.dump(result, f)
 
 #-------------------------------------------------------------------------------------------------------------------------
 # Smoothing methods
@@ -474,174 +543,221 @@ def plot_peaks_histogram(ax,
 
     ax.hist(AMlocs, bins=f_spectra)
 
+def plot_peaks_on_spectra(ax,
+                          specFreqs,
+                          AMspecs,
+                          find_peaks,
+                          find_options,
+                          baseline_remove = None,
+                          baseline_options = None,
+                          smooth = None,
+                          smooth_options = None):
+    AMlocs = []
+
+    for freqs, AMspec in zip(specFreqs, AMspecs):
+
+        cutoff = np.nonzero(freqs > 100)[0][0]
+
+        freqs = freqs[:cutoff]
+        AMspec = AMspec[:cutoff]
+        logAMspec = 10*np.log10(AMspec)
+        s = logAMspec
+
+        # smooth
+        if smooth != None:
+            s = smooth(s, smooth_options)
+
+        # baseline removal
+        if baseline_remove != None:
+            s = baseline_remove(s, baseline_options)
+            ax.plot(freqs, s)
+
+        # peak selection
+        locs, peaks = find_peaks(s, find_options)
+
+        AMlocs.extend(freqs[locs])
+
+        ax.plot(freqs, logAMspec)
+        ax.scatter(freqs[locs], peaks - s[locs] + logAMspec[locs], marker=7, c=['red', 'green', 'blue'], zorder=len(AMspecs))
+
+    ax.set_xscale('log')
+
 #-------------------------------------------------------------------------------------------------------------------------
 # Main program
 #-------------------------------------------------------------------------------------------------------------------------
 
-if __name__ == "__main__":
+# Methods / parameters under test
+methods = [
+    [
+        "fit5_scipy_height_w4_p4_l20",
+        find_peaks_scipy,
+        {
+            "wlen": 20,
+            "sortBy": "height"
+        },
+        baseline_remove_polyfit,
+        {
+            "polyfitDegree": 5
+        }
+    ],
 
-    # Methods / parameters under test
-    methods = [
-        # [
-        #     "fit5_scipy_height_w4_p4_l20",
-        #     find_peaks_scipy,
-        #     {
-        #         "wlen": 20,
-        #         "sortBy": "height"
-        #     },
-        #     baseline_remove_polyfit,
-        #     {
-        #         "polyfitDegree": 5
-        #     }
-        # ],
+    # NOTE: different smoothing functions
+    # [
+    #     "mmin_scipy_w4_p4_l20",
+    #     find_peaks_scipy,
+    #     {
+    #         "width": 4,
+    #         "prominence": 4,
+    #         "wlen": 20
+    #     },
+    #     baseline_remove_monotone_minimum
+    # ],
+    # [
+    #     "smooth_scipy_w4_p4_l20",
+    #     find_peaks_scipy,
+    #     {
+    #         "width": 4,
+    #         "prominence": 4,
+    #         "wlen": 20
+    #     },
+    #     baseline_remove_smoothed,
+    #     {
+    #         "wlen": 20
+    #     }
+    # ],
+    # [
+    #     "slmin_scipy_w4_p4_l20",
+    #     find_peaks_scipy,
+    #     {
+    #         "width": 4,
+    #         "prominence": 4,
+    #         "wlen": 20
+    #     },
+    #     baseline_remove_smoothed_local_minima,
+    #     {
+    #         "wlen": 20
+    #     }
+    # ],
+    # [
+    #     "fit5_scipy_width_w4_p4_l20",
+    #     find_peaks_scipy,
+    #     {
+    #         "wlen": 20,
+    #         "sortBy": "width"
+    #     },
+    #     baseline_remove_polyfit,
+    #     {
+    #         "polyfitDegree": 5
+    #     }
+    # ],
 
-        # NOTE: different smoothing functions
-        # [
-        #     "mmin_scipy_w4_p4_l20",
-        #     find_peaks_scipy,
-        #     {
-        #         "width": 4,
-        #         "prominence": 4,
-        #         "wlen": 20
-        #     },
-        #     baseline_remove_monotone_minimum
-        # ],
-        # [
-        #     "smooth_scipy_w4_p4_l20",
-        #     find_peaks_scipy,
-        #     {
-        #         "width": 4,
-        #         "prominence": 4,
-        #         "wlen": 20
-        #     },
-        #     baseline_remove_smoothed,
-        #     {
-        #         "wlen": 20
-        #     }
-        # ],
-        # [
-        #     "slmin_scipy_w4_p4_l20",
-        #     find_peaks_scipy,
-        #     {
-        #         "width": 4,
-        #         "prominence": 4,
-        #         "wlen": 20
-        #     },
-        #     baseline_remove_smoothed_local_minima,
-        #     {
-        #         "wlen": 20
-        #     }
-        # ],
-        # [
-        #     "fit5_scipy_width_w4_p4_l20",
-        #     find_peaks_scipy,
-        #     {
-        #         "wlen": 20,
-        #         "sortBy": "width"
-        #     },
-        #     baseline_remove_polyfit,
-        #     {
-        #         "polyfitDegree": 5
-        #     }
-        # ],
-
-        # Palishkar, 2009
-        # [
-        #     "fit5_scipy_prom_w4_p4_l20",
-        #     find_peaks_scipy,
-        #     {
-        #         "wlen": 20,
-        #         "sortBy": "prominence"
-        #     },
-        #     baseline_remove_polyfit,
-        #     {
-        #         "polyfitDegree": 5
-        #     }
-        # ],
-        # [
-        #     "cwt_w_1-100",
-        #     find_peaks_cwt,
-        #     {
-        #         "cwt_widths": range(1, 100)
-        #     }
-        # ],
-        # [
-        #     "fit5_masdlr_w10",
-        #     find_peaks_masdlr,
-        #     {
-        #         "wlen": 10
-        #     },
-        #     baseline_remove_polyfit,
-        #     {
-        #         "polyfitDegree": 5
-        #     }
-        # ],
-        # [
-        #     "fit5_asd_w10",
-        #     find_peaks_asd,
-        #     {
-        #         "wlen": 10
-        #     },
-        #     baseline_remove_polyfit,
-        #     {
-        #         "polyfitDegree": 5
-        #     }
-        # ],
-        # [
-        #     "fit5_sda_w10",
-        #     find_peaks_asd,
-        #     {
-        #         "wlen": 10
-        #     },
-        #     baseline_remove_polyfit,
-        #     {
-        #         "polyfitDegree": 5
-        #     }
-        # ],
+    # Palishkar, 2009
+    [
+        "fit5_scipy_prom_w4_p4_l20",
+        find_peaks_scipy,
+        {
+            "wlen": 20,
+            "sortBy": "prominence"
+        },
+        baseline_remove_polyfit,
+        {
+            "polyfitDegree": 5
+        }
+    ],
+    [
+        "cwt_w_10-100",
+        find_peaks_cwt,
+        {
+            "cwt_widths": range(1, 20)
+        }
+    ],
+    [
+        "fit5_masdlr_w10",
+        find_peaks_masdlr,
+        {
+            "wlen": 10
+        },
+        baseline_remove_polyfit,
+        {
+            "polyfitDegree": 5
+        }
+    ],
+    [
+        "fit5_asd_w10",
+        find_peaks_asd,
+        {
+            "wlen": 10
+        },
+        baseline_remove_polyfit,
+        {
+            "polyfitDegree": 5
+        }
+    ],
+    [
+        "fit5_sda_w10",
+        find_peaks_asd,
+        {
+            "wlen": 10
+        },
+        baseline_remove_polyfit,
+        {
+            "polyfitDegree": 5
+        }
+    ],
 
 
-        # NOTE: these don't work very well at all...
-        [
-            "fit5_entropy_w10",
-            find_peaks_entropy,
-            {
-                "wlen": 10
-            },
-            baseline_remove_polyfit,
-            {
-                "polyfitDegree": 5
-            }
-        ],
-        [
-            "fit5_std_w20",
-            find_peaks_stddev,
-            {
-                "wlen": 20
-            },
-            baseline_remove_polyfit,
-            {
-                "polyfitDegree": 5
-            }
-        ],
-        [
-            "fit5_ivw_w21",
-            find_peaks_iwv,
-            {
-                "wlen": 21
-            },
-            baseline_remove_polyfit,
-            {
-                "polyfitDegree": 5
-            }
-        ]
-    ]
+    # NOTE: these don't work very well at all...
+    # [
+    #     "fit5_entropy_w10",
+    #     find_peaks_entropy,
+    #     {
+    #         "wlen": 10
+    #     },
+    #     baseline_remove_polyfit,
+    #     {
+    #         "polyfitDegree": 5
+    #     }
+    # ],
+    # [
+    #     "fit5_std_w20",
+    #     find_peaks_stddev,
+    #     {
+    #         "wlen": 20
+    #     },
+    #     baseline_remove_polyfit,
+    #     {
+    #         "polyfitDegree": 5
+    #     }
+    # ],
+    # [
+    #     "fit5_ivw_w21",
+    #     find_peaks_iwv,
+    #     {
+    #         "wlen": 21
+    #     },
+    #     baseline_remove_polyfit,
+    #     {
+    #         "polyfitDegree": 5
+    #     }
+    # ]
+]
 
-    # Load corpus
-    corpusPk = "crossling.pk"
-    print("Loading corpus AM spectrums...", end='', flush=True)
-    with open(corpusPk, "rb") as f:
-        corpus = pickle.load(f)
-    print("ok")
+def plot_single_spectrum_peaks_for_all_methods(specFreqs, AMspec):
+    """
+        Plot the peaks selected by each method on a single spectrum
+    """
+
+    fig, axs = plt.subplots(len(methods), 1, figsize=(10, 10), layout="constrained")
+    for line, method in enumerate(methods):
+        name = method[0]
+        args = method[1:]
+
+        plot_peaks_on_spectra(axs[line], [specFreqs], [AMspec], *args)
+        axs[line].set_title(name)
+
+    plt.show()
+
+def plot_method_lang_histograms(corpus):
 
     # only keep the first set
     corpus = {k:v for (k,v) in corpus.items() if k not in ["Marathi", "Turkish", "Zulu", "Basque"] }
@@ -671,3 +787,45 @@ if __name__ == "__main__":
         axs[line][0].set_ylabel(lang)
 
     plt.show()
+
+
+
+if __name__ == "__main__":
+
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument("--out")
+    parser.add_argument("--single", action="store_true")
+    parser.add_argument("input")
+
+    args = parser.parse_args()
+
+    if args.single:
+        freqs, AMspec = process_single(args.input)
+        plot_single_spectrum_peaks_for_all_methods(freqs, AMspec)
+
+    else:
+        if os.path.isdir(args.input):
+            print("Preprocessing corpus...", end='', flush=True)
+            corpus = process_corpus(args.input)
+            print("ok")
+
+            if args.out:
+                print(f"Caching results to {args.out} ...", end='', flush=True)
+
+                with open(args.out, 'wb') as f:
+                    pickle.dump(result, f)
+                print("ok")
+            else:
+                print("note: you can pass --out argument to store pre-processed corpus to a file.")
+
+        elif os.path.exists(args.input):
+            print("Loading corpus AM spectrums...", end='', flush=True)
+            with open(args.input, "rb") as f:
+                corpus = pickle.load(f)
+            print("ok")
+        else:
+            print(f"Error: couldn't find corpus {args.input}")
+            exit(-1)
+
+        plot_method_lang_histograms(corpus)
