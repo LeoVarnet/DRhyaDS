@@ -23,9 +23,9 @@ if not args.second_pass:
 
         print("* activating venv")
         if platform.system() == "Darwin" or platform.system() == "Linux":
-            os.system("source \"{}\"/bin/activate".format(envPath))
+            os.system(f"source \"{envPath}\"/bin/activate")
         elif platform.system() == "Windows":
-            os.system(f"{}\\Scripts\\activate")
+            os.system(f"\"{envPath}\"\\Scripts\\activate")
 
         newArgv = [newPythonExec]
         newArgv.extend(sys.argv)
