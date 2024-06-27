@@ -12,8 +12,11 @@ args = parser.parse_args()
 
 scriptPath = os.path.abspath(__file__)
 envPath = os.path.join(os.path.dirname(scriptPath), args.env)
-newPythonExec = os.path.join(envPath, 'bin', 'python')
-activatePath = os.path.join(envPath, 'bin', 'activate')
+
+if platform.system() == "Darwin" or platform.system() == "Linux":
+    newPythonExec = os.path.join(envPath, 'bin', 'python')
+elif platform.system() == "Windows":
+    newPythonExec = os.path.join(envPath, 'Scripts', 'python.exe')
 
 if not args.second_pass:
     if sys.prefix == sys.base_prefix:
