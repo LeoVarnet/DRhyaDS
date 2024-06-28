@@ -857,7 +857,7 @@ def plot_method_lang_histograms(corpus):
     corpus = {k:v for (k,v) in corpus.items() if k not in ["Marathi", "Turkish", "Zulu", "Basque"] }
 
     # plot histograms
-    fig, axs = plt.subplots(len(corpus.keys()), len(methods), figsize=(3 * len(methods), 10), layout="constrained")
+    fig, axs = plt.subplots(len(corpus.keys()), len(methods), figsize=(3 * len(methods), 10), layout="constrained", squeeze=False)
 
     for col, method in enumerate(methods):
 
@@ -895,8 +895,27 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.single:
-        freqs, AMspec = process_single(args.input)
-        plot_single_spectrum_peaks_for_all_methods(os.path.basename(args.input), freqs, AMspec)
+        ext = os.path.splitext(args.input)[1]
+
+        if ext == ".wav":
+            name = os.path.basename(args.input)
+            freqs, AMspec = process_single(args.input)
+
+            if args.out:
+
+                print(f"Caching results to {args.out} ...", end='', flush=True)
+                with open(args.out, 'wb') as f:
+                    pickle.dump((name, freqs, AMspec), f)
+                print("ok")
+            else:
+                print("note: you can pass --out argument to store pre-processed recording to a file.")
+        else:
+            print("Loading AM spectrum...", end='', flush=True)
+            with open(args.input, "rb") as f:
+                name, freqs, AMspec = pickle.load(f)
+            print("ok")
+
+        plot_single_spectrum_peaks_for_all_methods(name, freqs, AMspec)
 
     else:
         if os.path.isdir(args.input):
