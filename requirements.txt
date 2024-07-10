@@ -2,5 +2,8 @@ argparse
 librosa
 numpy
 matplotlib
+pywt
+pickle
+scipy
 
 pyTMST @ git+https://github.com/martinfouilleul/pyTMST

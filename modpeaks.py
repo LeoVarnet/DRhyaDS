@@ -193,13 +193,37 @@ def find_peaks_scipy(s, options):
 from scipy.signal._peak_finding import _identify_ridge_lines
 from scipy.signal._wavelets import _cwt, _ricker
 
-def find_peaks_cwt(s, options):
-    cwt_widths = np.array(options["cwt_widths"])
-    max_distances = cwt_widths/4
-    gap_thresh = np.ceil(cwt_widths[0])
+import pywt
 
-    cwt_dat = _cwt(s, _ricker, cwt_widths)
-    ridge_lines = _identify_ridge_lines(cwt_dat, max_distances, gap_thresh)
+def find_peaks_cwt(s, options):
+    wmin = options["wmin"]
+    wmax = options["wmax"]
+
+    # compute scales from min and max width
+    # s0 = smin
+    # nmax = np.log2(smax/smin)
+    # steps = np.floor(nmax/dj)
+    # scales = s0*(2**(np.arange(steps)*dj))
+
+    # a scale of 1 corresponds to a peak width of 2 (mexhat has zero crossings at -1 and 1)
+
+    widths = np.arange(wmin, wmax)
+    scales = widths/2
+
+    # pad signal to avoid edge effects and compute CWT
+    padWidth = 16 * np.ceil(np.max(scales)).astype('int')
+    paddedSig = pywt.pad(s, padWidth, 'constant')
+
+    #paddedCWTData, _ = pywt.cwt(paddedSig, scales, 'mexh')
+
+    paddedCWTData = _cwt(paddedSig, _ricker, widths)
+
+    cwtData = paddedCWTData[:, padWidth:-padWidth]
+
+    # extract ridge lines
+    max_distances = widths / 4
+    gap_thresh = np.ceil(widths[0])
+    ridge_lines = _identify_ridge_lines(cwtData, max_distances, gap_thresh)
 
     #   Ridge lines are (from _peak_finding.py):
     #   "A tuple of 2 1-D sequences. `ridge_lines`[ii][0] are the rows of the
@@ -218,31 +242,57 @@ def find_peaks_cwt(s, options):
 
     if "peak_estimate" not in options or options["peak_estimate"] == "fine":
         locs = np.array([x[1][0] for x in ridge_lines])
-        peak_width_indices = np.array([x[0][0] for x in ridge_lines])
+        peak_scale_indices = np.array([x[0][0] for x in ridge_lines])
+
     elif options["peak_estimate"] == "centroid":
         locs = []
-        peak_width_indices = []
+        peak_scale_indices = []
 
         for r in ridge_lines:
-            ridge_values = [cwt_dat[r[0][i]][r[1][i]] for i in range(len(r[0]))]
+            ridge_values = [cwtData[r[0][i]][r[1][i]] for i in range(len(r[0]))]
 
             maxIndex = np.argmax(ridge_values)
 
             locs.append(r[1][maxIndex])
-            peak_width_indices.append(r[0][maxIndex])
+            peak_scale_indices.append(r[0][maxIndex])
 
         locs = np.array(locs)
-        peak_width_indices = np.array(peak_width_indices)
+        peak_scale_indices = np.array(peak_scale_indices)
     else:
         raise Exception("error: in find_peaks_cwt \"peak_estimate\" option must be \"fine\", \"centroid\", or None.")
 
     sortIdx = np.flip(np.argsort(ridge_len))
 
     locs = locs[sortIdx][0:3]
-    peak_width_indices = peak_width_indices[sortIdx][0:3]
+    peak_scale_indices = peak_scale_indices[sortIdx][0:3]
     peaks = s[locs][0:3]
 
-    return locs, peaks, peak_width_indices, cwt_widths, cwt_dat
+
+
+    #NOTE: plot cwt coeffs and ridge lines
+    if "show_ridge_lines" in options:
+        peak_colors=['red', 'green', 'blue']
+
+        fig, ax = plt.subplots(1, 1)
+        ax.imshow(cwtData)
+
+        selected_ridge_lines = [
+            ridge_lines[sortIdx[0]],
+            ridge_lines[sortIdx[1]],
+            ridge_lines[sortIdx[2]],
+        ]
+
+        ax.plot(selected_ridge_lines[0][1], selected_ridge_lines[0][0], color=peak_colors[0])
+        ax.plot(selected_ridge_lines[1][1], selected_ridge_lines[1][0], color=peak_colors[1])
+        ax.plot(selected_ridge_lines[2][1], selected_ridge_lines[2][0], color=peak_colors[2])
+
+#        for r in ridge_lines:
+#            ax.plot(r[1], r[0])
+
+        ax.scatter(locs, peak_scale_indices, marker=7, c=peak_colors)
+
+
+    return locs, peaks, peak_scale_indices, scales, cwtData
 
 #-----------------------------------------
 # Methods proposed by Palshikar, 2009
@@ -570,6 +620,32 @@ def plot_peaks_histogram(ax,
 
     ax.hist(AMlocs, bins=f_spectra)
 
+
+def reconstruct_from_cwt(cwtData, scales):
+
+    r = np.sum(cwtData/np.reshape(scales, (len(scales), 1))**1.5, axis = 0)
+
+    # compute fft of wavelet
+    psi, x = pywt.ContinuousWavelet('mexh').wavefun(10)
+    sr = 1/np.abs(x[1]-x[0])
+    psiw = scipy.fft.fft(psi)
+
+    # only keep stricly positive freqs
+    psiw = psiw[0:int(len(psiw)/2)]
+    w = 2*np.pi*np.arange(len(psiw))/(2*len(psiw))*sr
+    psiw = psiw[1:]
+    w = w[1:]
+
+    # rough rectangle integration to compute admissibility constant C_psi
+    Cw = -np.sum(np.conjugate(psiw)/w) * (w[1]-w[0])
+    Cw = Cw.real if abs(Cw.imag) < 1e-10 else Cw
+
+    # scale r by C_psi
+    r = r * 2 / Cw
+
+    return r
+
+
 def plot_peaks_on_spectra(ax,
                           specFreqs,
                           AMspecs,
@@ -599,40 +675,39 @@ def plot_peaks_on_spectra(ax,
             ax.plot(freqs, s)
 
         # peak selection
+        if find_peaks == find_peaks_cwt:
+            find_options["show_ridge_lines"] = True
+
         locs, peaks, *rest = find_peaks(s, find_options)
 
         peak_colors=['red', 'green', 'blue']
 
         if len(rest):
+            peak_scale_indices, scales, cwtData = rest
 
             #TEST reconstruction
-            widths = np.arange(0.1, 10, 0.1)
-            cwt_data = scipy.signal.cwt(s, scipy.signal.ricker, widths)
+            #r = reconstruct_from_cwt(cwtData, scales)
+            #ax.plot(freqs, r)
 
-            r = np.sum(cwt_data/np.sqrt(np.reshape(widths, (len(widths), 1))), axis=0)*0.1
-            ax.plot(freqs[20:-20], r[20:-20])
+            # NOTE reconstruct with only coeffs corresponding to peak widths
+            for i, scaleIndex in enumerate(peak_scale_indices):
+                print(f"scaleIndex: {scaleIndex} ({peak_colors[i]})")
 
-            ##########################################################
-            #TODO: cwt and reconstruction using pywavelets
-            ##########################################################
+                peakCoeffs = cwtData[scaleIndex:]
+                peakScales = scales[scaleIndex:]
+
+                print("peak coeffs:")
+                print(peakCoeffs)
+                print("peak scales:")
+                print(peakScales)
 
 
-            # remaining return values for cwt method
-            # peak_width_indices, cwt_widths, cwt_data = rest
-            # peak_widths = cwt_widths[peak_width_indices]
+                r = reconstruct_from_cwt(peakCoeffs, peakScales)
+                print(r)
 
-            # for i, widthIndex in enumerate(peak_width_indices):
-            #     # plot signal reconstructed from cwt up to peak width
-            #     reconstructWidths = cwt_widths[widthIndex:]
-            #     reconstructWidths = np.reshape(reconstructWidths, (len(reconstructWidths), 1))
-            #     reconstructCoeffs = cwt_data[widthIndex:]
-            #     r = np.sum(reconstructCoeffs/np.sqrt(reconstructWidths), axis=0)
+                #ax.plot(freqs, r, color = peak_colors[i])
 
-            #     # rescale for plot
-            #     rescale = np.max(np.abs(s[50:-50]))/np.max(np.abs(r[50:-50]))
-            #     r = r * rescale
-
-            #     ax.plot(freqs, r, color = peak_colors[i])
+                ax.plot(freqs, cwtData[scaleIndex]/scales[scaleIndex]**0.5, color=peak_colors[i])
 
         ax.plot(freqs, logAMspec)
         ax.scatter(freqs[locs], peaks - s[locs] + logAMspec[locs], marker=7, c=peak_colors, zorder=len(AMspecs))
@@ -798,17 +873,19 @@ methods_palishkar = [
 
 methods = [
     [
-        "cwt_w_10-100",
+        "cwt_s0.1-20_dj0.1",
         find_peaks_cwt,
         {
-            "cwt_widths": range(1, 20)
+            "wmin": 1,
+            "wmax": 20,
         }
     ],
     [
-        "cwt_w_10-100_centroid",
+        "cwt_s0.1-20_dj0.1_centroid",
         find_peaks_cwt,
         {
-            "cwt_widths": range(1, 20),
+            "wmin": 1,
+            "wmax": 20,
             "peak_estimate": "centroid",
         }
     ],
@@ -825,8 +902,11 @@ def plot_single_spectrum_peaks_for_all_methods(title, specFreqs, AMspec):
         name = method[0]
         args = method[1:]
 
+        print(f"computing peaks with method {name}...", end="", flush=True)
         plot_peaks_on_spectra(axs[line], [specFreqs], [AMspec], *args)
         axs[line].set_title(name)
+
+        print("done")
 
     fig.suptitle(title);
     plt.show()
