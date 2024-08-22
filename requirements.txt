@@ -2,8 +2,7 @@ argparse
 librosa
 numpy
 matplotlib
-pywt
-pickle
+PyWavelets
 scipy
 
 pyTMST @ git+https://github.com/martinfouilleul/pyTMST

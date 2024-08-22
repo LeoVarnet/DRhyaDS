@@ -26,7 +26,7 @@ if not args.second_pass:
 
         print("* activating venv")
         if platform.system() == "Darwin" or platform.system() == "Linux":
-            os.system(f"source \"{envPath}\"/bin/activate")
+            os.system(f". \"{envPath}\"/bin/activate")
         elif platform.system() == "Windows":
             os.system(f"\"{envPath}\"\\Scripts\\activate")
 
