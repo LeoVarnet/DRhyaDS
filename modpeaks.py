@@ -2,6 +2,7 @@ import os
 import glob
 import argparse
 
+import math
 from pyTMST import AMa_spectrum, f0M_spectrum
 import librosa
 import numpy as np
@@ -50,7 +51,7 @@ def process_single(recording):
 
     return f_spectra, avgAMa
 
-def process_corpus(corpusDir):
+def process_corpus(corpusDir, sliceDuration = -1):
 
     result = dict()
 
@@ -67,12 +68,24 @@ def process_corpus(corpusDir):
         specList = []
 
         for recording in files:
-            print(f"[{index}/{count}] processing recording '{recording}'...", end='', flush=True)
 
-            avgAMa, f_spectra = avg_AMa(path + '/' + recording)
-            specList.append((recording, f_spectra, avgAMa))
+            sig, sr = librosa.load(path + '/' + recording, sr=None)
+
+            sliceLen = min(len(sig), sr * sliceDuration) if sliceDuration > 0 else len(sig)
+            numSlices = int(math.ceil(len(sig) / sliceLen))
+
+            for i in range(numSlices):
+                print(f"[{index}/{count}] processing recording '{recording} (slice {i+1}/{numSlices})'...", end='', flush=True)
+
+                sigSlice = sig[i * sliceLen : min(len(sig), (i+1)*sliceLen)]
+
+                avgAMa, f_spectra = avg_AMa_from_signal(sigSlice, sr)
+
+                name = f"{recording}_{i}" if sliceDuration > 0 else recording
+                specList.append((name, f_spectra, avgAMa))
+                print("done")
+
             index += 1
-            print("done")
 
         result[lang] = specList
 
@@ -970,6 +983,7 @@ if __name__ == "__main__":
 
     parser.add_argument("--out")
     parser.add_argument("--single", action="store_true")
+    parser.add_argument("--slice", default=-1, type=int)
     parser.add_argument("input")
 
     args = parser.parse_args()
@@ -1000,7 +1014,7 @@ if __name__ == "__main__":
     else:
         if os.path.isdir(args.input):
             print("Preprocessing corpus...")
-            corpus = process_corpus(args.input)
+            corpus = process_corpus(args.input, args.slice)
             print("ok")
 
             if args.out:
