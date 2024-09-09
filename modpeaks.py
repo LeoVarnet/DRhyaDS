@@ -51,14 +51,14 @@ def process_single(recording):
 
     return f_spectra, avgAMa
 
-def process_corpus(corpusDir, sliceDuration = -1):
+def process_corpus(corpusDir, sliceDuration = -1, exclude_langs = []):
 
     result = dict()
 
     count = len(glob.glob("**/*.wav", root_dir=corpusDir, recursive=True))
     index = 1
 
-    for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False]:
+    for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False and x not in exclude_langs]:
         print(f"processing lang {lang}:")
 
         path = corpusDir + '/' + lang
@@ -946,9 +946,6 @@ def plot_sanity_check_modnoise():
 
 def plot_method_lang_histograms(corpus):
 
-    # only keep the first set
-    corpus = {k:v for (k,v) in corpus.items() if k not in ["Marathi", "Turkish", "Zulu", "Basque"] }
-
     # plot histograms
     fig, axs = plt.subplots(len(corpus.keys()), len(methods), figsize=(3 * len(methods), 10), layout="constrained", squeeze=False)
 
@@ -1014,7 +1011,7 @@ if __name__ == "__main__":
     else:
         if os.path.isdir(args.input):
             print("Preprocessing corpus...")
-            corpus = process_corpus(args.input, args.slice)
+            corpus = process_corpus(args.input, args.slice, exclude_langs = ["Marathi", "Turkish", "Zulu", "Basque"])
             print("ok")
 
             if args.out:
