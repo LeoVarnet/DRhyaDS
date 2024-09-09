@@ -10,6 +10,7 @@ from numpy import polynomial as polynomial
 import scipy
 from matplotlib import pyplot as plt
 import pickle
+import json
 
 #-------------------------------------------------------------------------------------------------------------------------
 # Smoothing methods
@@ -19,9 +20,14 @@ def avg_AMa_from_signal(sig, sr):
     rms = np.sqrt(np.mean(sig*sig))
     sig /= rms
 
-    AMspec, fc, f_spectra, step = AMa_spectrum(sig, sr)
+    AMspec, fc, f_spectrum, step = AMa_spectrum(sig, sr)
     avgAMa = np.mean(AMspec, 1)
-    return (avgAMa, f_spectra)
+
+    cutoff = np.nonzero(f_spectrum > 100)[0][0]
+    f_spectrum = f_spectrum[:cutoff]
+    AMspec = AMspec[:cutoff]
+
+    return (avgAMa, f_spectrum)
 
 def avg_AMa(path, maxLen = 30):
     sig, sr = librosa.load(path, sr=None)
@@ -51,20 +57,19 @@ def process_single(recording):
 
     return f_spectra, avgAMa
 
-def process_corpus(corpusDir, sliceDuration = -1):
+def process_corpus(corpusDir, sliceDuration = -1, exclude_langs = []):
 
     result = dict()
 
     count = len(glob.glob("**/*.wav", root_dir=corpusDir, recursive=True))
     index = 1
 
-    for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False]:
+    for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False and x not in exclude_langs]:
         print(f"processing lang {lang}:")
 
         path = corpusDir + '/' + lang
         files = glob.glob("*.wav", root_dir=path)
 
-        f_spectra = []
         specList = []
 
         for recording in files:
@@ -82,7 +87,7 @@ def process_corpus(corpusDir, sliceDuration = -1):
                 avgAMa, f_spectra = avg_AMa_from_signal(sigSlice, sr)
 
                 name = f"{recording}_{i}" if sliceDuration > 0 else recording
-                specList.append((name, f_spectra, avgAMa))
+                specList.append({"name": name, "f_spectrum": f_spectra, "AMa": avgAMa})
                 print("done")
 
             index += 1
@@ -593,6 +598,40 @@ def plot_peaks_per_language(corpus,
 
     fig.suptitle(name)
 
+def compute_peaks(corpus):
+
+    for method in enumerate(methods):
+
+        name = method[0]
+        args = method[1:]
+
+        for langItem in corpus.items():
+            lang, specList = langItem
+
+            for recItem in specList:
+                name, f_spectrum, AMspec = recItem
+
+                cutoff = np.nonzero(f_spectrum > 100)[0][0]
+
+                f_spectrum = f_spectrum[:cutoff]
+                AMspec = AMspec[:cutoff]
+                logAMspec = 10*np.log10(AMspec)
+                s = logAMspec
+
+                # smooth
+                if smooth != None:
+                    s = smooth(s, smooth_options)
+
+                # baseline removal
+                if baseline_remove != None:
+                    s = baseline_remove(s, baseline_options)
+
+                # peak selection
+                locs, peaks, *rest = find_peaks(s, find_options)
+
+                recItem.extend(locs, peaks, *rest)
+
+    return corpus
 
 def plot_peaks_histogram(ax,
                          f_spectrums,
@@ -944,26 +983,83 @@ def plot_sanity_check_modnoise():
 
     plt.show();
 
-def plot_method_lang_histograms(corpus):
+def compute_peaks_from_AMa(f_spectrum,
+                           AMspec,
+                           find_peaks,
+                           find_options,
+                           baseline_remove = None,
+                           baseline_options = None,
+                           smooth = None,
+                           smooth_options = None):
+    logAMspec = 10*np.log10(AMspec)
+    s = logAMspec
 
-    # only keep the first set
-    corpus = {k:v for (k,v) in corpus.items() if k not in ["Marathi", "Turkish", "Zulu", "Basque"] }
+    # smooth
+    if smooth != None:
+        s = smooth(s, smooth_options)
+
+    # baseline removal
+    if baseline_remove != None:
+        s = baseline_remove(s, baseline_options)
+
+    # peak selection
+    locs, peaks, *rest = find_peaks(s, find_options)
+
+    peak_data = {"locs": locs, "peaks": peaks}
+
+    if len(rest):
+        peak_scale_indices, scales, cwtData = rest
+        peak_data.update({"cwt_scales": scales, "cwtData": cwtData, "cwt_peak_indices": peak_scale_indices})
+
+    return peak_data
+
+def compute_peaks(corpus):
+
+    for method in methods:
+        method_name = method[0]
+        args = method[1:]
+
+        print(f"Computing peaks with method {method_name}...", end='', flush=True)
+
+        for specList in corpus.values():
+            for rec in specList:
+
+                f_spectrum = rec["f_spectrum"]
+                AMspec = rec["AMa"]
+
+                peak_data = compute_peaks_from_AMa(f_spectrum, AMspec, *args)
+
+                rec.update({method_name: peak_data})
+
+        print("done")
+
+    return corpus
+
+def plot_method_lang_histograms(corpus):
 
     # plot histograms
     fig, axs = plt.subplots(len(corpus.keys()), len(methods), figsize=(3 * len(methods), 10), layout="constrained", squeeze=False)
 
     for col, method in enumerate(methods):
 
-        name = method[0]
+        method_name = method[0]
         args = method[1:]
 
-        print(f"Computing peaks with method {name}...", end='', flush=True)
+        print(f"Computing peaks with method {method_name}...", end='', flush=True)
 
         for line, (lang, specList) in enumerate(corpus.items()):
-            _, f_spectrums, AMspecs = zip(*specList)
 
-            plot_peaks_histogram(axs[line][col], f_spectrums, AMspecs, *args)
-            axs[line][col].set_xscale('log')
+            f_spectrum = []
+            AMlocs = []
+            for rec in specList:
+                f_spectrum = rec["f_spectrum"]
+                locs = rec[method_name]["locs"]
+
+                AMlocs.extend(f_spectrum[locs])
+
+            ax = axs[line][col]
+            ax.hist(AMlocs, bins=f_spectrum)
+            ax.set_xscale('log')
 
         print("done")
 
@@ -976,12 +1072,24 @@ def plot_method_lang_histograms(corpus):
     plt.show()
 
 
+class NumpyEncoder(json.JSONEncoder):
+    """ Special json encoder for numpy types """
+    def default(self, obj):
+        if isinstance(obj, np.integer):
+            return int(obj)
+        elif isinstance(obj, np.floating):
+            return float(obj)
+        elif isinstance(obj, np.ndarray):
+            return obj.tolist()
+        return json.JSONEncoder.default(self, obj)
 
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
 
     parser.add_argument("--out")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--cache-spectra")
     parser.add_argument("--single", action="store_true")
     parser.add_argument("--slice", default=-1, type=int)
     parser.add_argument("input")
@@ -1014,25 +1122,39 @@ if __name__ == "__main__":
     else:
         if os.path.isdir(args.input):
             print("Preprocessing corpus...")
-            corpus = process_corpus(args.input, args.slice)
+            corpus = process_corpus(args.input, args.slice, exclude_langs = ["Marathi", "Turkish", "Zulu", "Basque"])
             print("ok")
 
-            if args.out:
-                print(f"Caching results to {args.out} ...", end='', flush=True)
+            if args.cache_spectra:
+                print(f"Caching spectra to {args.cache_spectra} ...", end='', flush=True)
 
-                with open(args.out, 'wb') as f:
+                with open(args.cache_spectra, 'wb') as f:
                     pickle.dump(corpus, f)
                 print("ok")
             else:
                 print("note: you can pass --out argument to store pre-processed corpus to a file.")
 
         elif os.path.exists(args.input):
-            print("Loading corpus AM spectrums...", end='', flush=True)
+            print("Loading corpus AM spectra...", end='', flush=True)
             with open(args.input, "rb") as f:
                 corpus = pickle.load(f)
             print("ok")
         else:
             print(f"Error: couldn't find corpus {args.input}")
             exit(-1)
+
+        corpus = compute_peaks(corpus)
+
+        if args.out:
+            print(f"Writing results to {args.out} ...", end='', flush=True)
+
+            if args.json:
+                with open(args.out, 'w') as f:
+                    json.dump(corpus, f, cls=NumpyEncoder)
+            else:
+                with open(args.out, 'wb') as f:
+                   pickle.dump(corpus, f)
+
+            print("ok")
 
         plot_method_lang_histograms(corpus)
