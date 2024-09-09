@@ -25,7 +25,7 @@ def avg_AMa_from_signal(sig, sr):
 
     cutoff = np.nonzero(f_spectrum > 100)[0][0]
     f_spectrum = f_spectrum[:cutoff]
-    AMspec = AMspec[:cutoff]
+    avgAMa = avgAMa[:cutoff]
 
     return (avgAMa, f_spectrum)
 
