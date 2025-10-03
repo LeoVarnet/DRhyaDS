@@ -23,9 +23,11 @@ def avg_AMa_from_signal(sig, sr):
     AMspec, fc, f_spectrum, step = AMa_spectrum(sig, sr)
     avgAMa = np.mean(AMspec, 1)
 
-    cutoff = np.nonzero(f_spectrum > 100)[0][0]
-    f_spectrum = f_spectrum[:cutoff]
-    avgAMa = avgAMa[:cutoff]
+    nonzero = np.nonzero(f_spectrum > 100)
+    if len(nonzero[0]) != 0:
+        cutoff = np.nonzero(f_spectrum > 100)[0][0]
+        f_spectrum = f_spectrum[:cutoff]
+        avgAMa = avgAMa[:cutoff]
 
     return (avgAMa, f_spectrum)
 
@@ -549,10 +551,6 @@ def plot_peaks(axs,
 
     for f_spectra, AMspec in zip(f_spectrums, AMspecs):
 
-        cutoff = np.nonzero(f_spectra > 100)[0][0]
-
-        f_spectra = f_spectra[:cutoff]
-        AMspec = AMspec[:cutoff]
         logAMspec = 10*np.log10(AMspec)
         s = logAMspec
 
@@ -616,10 +614,6 @@ def compute_peaks(corpus):
             for recItem in specList:
                 name, f_spectrum, AMspec = recItem
 
-                cutoff = np.nonzero(f_spectrum > 100)[0][0]
-
-                f_spectrum = f_spectrum[:cutoff]
-                AMspec = AMspec[:cutoff]
                 logAMspec = 10*np.log10(AMspec)
                 s = logAMspec
 
@@ -655,10 +649,6 @@ def plot_peaks_histogram(ax,
 
     for f_spectra, AMspec in zip(f_spectrums, AMspecs):
 
-        cutoff = np.nonzero(f_spectra > 100)[0][0]
-
-        f_spectra = f_spectra[:cutoff]
-        AMspec = AMspec[:cutoff]
         logAMspec = 10*np.log10(AMspec)
         s = logAMspec
 
@@ -715,10 +705,6 @@ def plot_peaks_on_spectra(ax,
 
     for freqs, AMspec in zip(specFreqs, AMspecs):
 
-        cutoff = np.nonzero(freqs > 100)[0][0]
-
-        freqs = freqs[:cutoff]
-        AMspec = AMspec[:cutoff]
         logAMspec = 10*np.log10(AMspec)
         s = logAMspec
 
