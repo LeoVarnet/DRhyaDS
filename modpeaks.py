@@ -83,7 +83,12 @@ def process_corpus(corpusDir, sliceDuration = -1, exclude_langs = []):
                 print(f"[{index}/{count}] processing recording '{recording} (slice {i+1}/{numSlices})'...", end='', flush=True)
 
                 sigSlice = sig[i * sliceLen : min(len(sig), (i+1)*sliceLen)]
-
+                ### ADDED BY LEO
+                if sliceDuration > 0:
+                    # print(len(sr * sliceDuration))
+                    # print(len(sigSlice))
+                    np.multiply(sigSlice,scipy.signal.windows.hann(len(sigSlice)))
+                ### END: ADDED BY LEO
                 avgAMa, f_spectra = avg_AMa_from_signal(sigSlice, sr)
 
                 name = f"{recording}_{i}" if sliceDuration > 0 else recording
