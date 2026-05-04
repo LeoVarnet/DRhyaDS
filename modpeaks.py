@@ -12,9 +12,6 @@ from matplotlib import pyplot as plt
 import pickle
 import json
 
-#-------------------------------------------------------------------------------------------------------------------------
-# Smoothing methods
-#-------------------------------------------------------------------------------------------------------------------------
 
 def avg_AMa_from_signal(sig, sr):
     rms = np.sqrt(np.mean(sig*sig))
@@ -31,13 +28,33 @@ def avg_AMa_from_signal(sig, sr):
 
     return (avgAMa, f_spectrum)
 
-def avg_AMa(path, maxLen = 30):
+def avg_AMa_from_file(path, maxLen = 30):
     sig, sr = librosa.load(path, sr=None)
-
     maxSamples = sr * maxLen
     sig = sig[:min(len(sig), maxSamples)]
 
     return avg_AMa_from_signal(sig, sr)
+
+def avg_f0M_from_signal(sig, sr):
+    rms = np.sqrt(np.mean(sig*sig))
+    sig /= rms
+
+    f0Mspec, f_spectrum, step = f0M_spectrum(sig, sr)
+
+    nonzero = np.nonzero(f_spectrum > 100)
+    if len(nonzero[0]) != 0:
+        cutoff = np.nonzero(f_spectrum > 100)[0][0]
+        f_spectrum = f_spectrum[:cutoff]
+        avgAMa = avgAMa[:cutoff]
+
+    return (f0Mspec, f_spectrum)
+
+def avg_f0M_from_file(path, maxLen = 30):
+    sig, sr = librosa.load(path, sr = None)
+    maxSamples = sr * maxLen
+    sig = sig[:min(len(sig), maxSamples)]
+
+    return avg_f0M_from_signal(sig, sr)
 
 def plot_corpus_internal(corpus):
 
@@ -54,7 +71,7 @@ def plot_corpus_internal(corpus):
 def process_single(recording):
     print(f"processing recording '{recording}'...", end='', flush=True)
 
-    avgAMa, f_spectra = avg_AMa(recording)
+    avgAMa, f_spectra = avg_AMa_from_file(recording)
     print("done")
 
     return f_spectra, avgAMa
@@ -110,7 +127,7 @@ def process_corpus(corpusDir, sliceDuration = -1, exclude_langs = []):
     #         pickle.dump(result, f)
 
 #-------------------------------------------------------------------------------------------------------------------------
-# Smoothing methods
+# Smoothing
 #-------------------------------------------------------------------------------------------------------------------------
 def smooth_avg(d, options):
     """
@@ -175,9 +192,9 @@ def baseline_remove_smoothed_local_minima(s, options):
     b = smooth_avg(b, {"wlen": wlen})
     return s - b
 
-#-------------------------------------------------------------------------------------------------------------------------
+#----------------------------------------------------------------------------------------------------
 # Peak selection methods
-#-------------------------------------------------------------------------------------------------------------------------
+#----------------------------------------------------------------------------------------------------
 
 def find_peaks_scipy(s, options):
     """
@@ -211,13 +228,210 @@ def find_peaks_scipy(s, options):
 
     return locs, peaks
 
-#-----------------------------------------
-# Continuous Wavelet Transform method
-#-----------------------------------------
+def find_peaks_asd(s, options):
+    """
+        Select peaks based on the average of the signed distance to peak in a given window
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    asd = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        asd[i] = np.mean(p - w)
+
+    sortIdx = np.flip(np.argsort(asd))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+def find_peaks_masdlr(s, options):
+    """
+        Select peaks based on the average of the max signed distances to peak on its left and right
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    masd = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        left = s[start:loc]
+        right = s[loc+1:end]
+        p = s[loc]
+        masd[i] = 0.5*(np.max(p - left) + np.max(p - right))
+
+    sortIdx = np.flip(np.argsort(masd))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+def find_peaks_asd(s, options):
+    """
+        Select peaks based on the average of the signed distance to peak in a given window
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    asd = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        asd[i] = np.mean(p - w)
+
+    sortIdx = np.flip(np.argsort(asd))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+def find_peaks_sda(s, options):
+    """
+        Select peaks based on the signed distance from average of neighbors
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    sda = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        sda[i] = p - np.mean(w)
+
+    sortIdx = np.flip(np.argsort(sda))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+def find_peaks_entropy(s, options):
+    """
+        Select peaks based on the difference between the entropy computed with and without the central peak
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    # filter out locs for which we don't have enough neighbours
+    locs = np.array([l for l in locs if l > int(wlen/2) and l < len(s)-int(wlen/2)])
+
+    entropyDiff = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+
+        w0 = s[start:end]
+        w1 = np.concatenate((s[start:loc], s[loc+1:end]))
+        peak = s[loc]
+
+        kernel0 = scipy.stats.gaussian_kde(w0)
+        kernel1 = scipy.stats.gaussian_kde(w1)
+        e0 = scipy.stats.entropy(kernel0(w0))
+        e1 = scipy.stats.entropy(kernel1(w1))
+
+        entropyDiff[i] = e0 - e1
+
+    sortIdx = np.flip(np.argsort(entropyDiff))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+def find_peaks_stddev(s, options):
+    """
+        Select peaks based on peak's number of standard deviations from the mean
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    # filter out locs for which we don't have enough neighbours
+    locs = np.array([l for l in locs if l > int(wlen/2) and l < len(s)-int(wlen/2)])
+
+    ndev = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        mean = np.mean(w)
+        std = np.std(w)
+        ndev[i] = (p - mean)/std
+
+    sortIdx = np.flip(np.argsort(ndev))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+def find_peaks_iwv(s, options):
+    """
+        Select peaks based on intensity weighted variance
+        (Jarman et al., 2003)
+    """
+    wlen = options["wlen"]
+
+    if wlen % 2 == 0:
+        wlen += 1
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    # filter out locs for which we don't have enough neighbours
+    locs = np.array([l for l in locs if l > int(wlen/2) and l < len(s)-int(wlen/2)])
+
+    ivw = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        m = int(wlen/2)
+
+        ivw[i] = np.sum(w * np.square(np.arange(wlen) - m))/np.sum(w)
+
+    sortIdx = np.argsort(ivw)
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
+
+# Continuous Wavelet Transform Peak selection
 
 from scipy.signal._peak_finding import _identify_ridge_lines
 from scipy.signal._wavelets import _cwt, _ricker
-
 import pywt
 
 def find_peaks_cwt(s, options):
@@ -292,8 +506,6 @@ def find_peaks_cwt(s, options):
     peak_scale_indices = peak_scale_indices[sortIdx][0:3]
     peaks = s[locs][0:3]
 
-
-
     #NOTE: plot cwt coeffs and ridge lines
     if "show_ridge_lines" in options:
         peak_colors=['red', 'green', 'blue']
@@ -316,218 +528,7 @@ def find_peaks_cwt(s, options):
 
         ax.scatter(locs, peak_scale_indices, marker=7, c=peak_colors)
 
-
     return locs, peaks, peak_scale_indices, scales, cwtData
-
-#-----------------------------------------
-# Methods proposed by Palshikar, 2009
-
-def find_peaks_asd(s, options):
-    """
-        Select peaks based on the average of the signed distance to peak in a given window
-        (Palshikar, 2009)
-    """
-    wlen = options["wlen"]
-
-    locs, _ = scipy.signal.find_peaks(s)
-
-    asd = np.empty((len(locs)))
-
-    for i, loc in enumerate(locs):
-        start = max(0, loc - int(wlen/2))
-        end = min(loc + int(wlen/2) + 1, len(s))
-        w = s[start:end]
-        p = s[loc]
-        asd[i] = np.mean(p - w)
-
-    sortIdx = np.flip(np.argsort(asd))
-
-    locs = locs[sortIdx][0:3]
-    peaks = s[locs]
-
-    return locs, peaks
-
-def find_peaks_masdlr(s, options):
-    """
-        Select peaks based on the average of the max signed distances to peak on its left and right
-        (Palshikar, 2009)
-    """
-    wlen = options["wlen"]
-
-    locs, _ = scipy.signal.find_peaks(s)
-
-    masd = np.empty((len(locs)))
-
-    for i, loc in enumerate(locs):
-        start = max(0, loc - int(wlen/2))
-        end = min(loc + int(wlen/2) + 1, len(s))
-        left = s[start:loc]
-        right = s[loc+1:end]
-        p = s[loc]
-        masd[i] = 0.5*(np.max(p - left) + np.max(p - right))
-
-    sortIdx = np.flip(np.argsort(masd))
-
-    locs = locs[sortIdx][0:3]
-    peaks = s[locs]
-
-    return locs, peaks
-
-
-def find_peaks_asd(s, options):
-    """
-        Select peaks based on the average of the signed distance to peak in a given window
-        (Palshikar, 2009)
-    """
-    wlen = options["wlen"]
-
-    locs, _ = scipy.signal.find_peaks(s)
-
-    asd = np.empty((len(locs)))
-
-    for i, loc in enumerate(locs):
-        start = max(0, loc - int(wlen/2))
-        end = min(loc + int(wlen/2) + 1, len(s))
-        w = s[start:end]
-        p = s[loc]
-        asd[i] = np.mean(p - w)
-
-    sortIdx = np.flip(np.argsort(asd))
-
-    locs = locs[sortIdx][0:3]
-    peaks = s[locs]
-
-    return locs, peaks
-
-
-def find_peaks_sda(s, options):
-    """
-        Select peaks based on the signed distance from average of neighbors
-        (Palshikar, 2009)
-    """
-    wlen = options["wlen"]
-
-    locs, _ = scipy.signal.find_peaks(s)
-
-    sda = np.empty((len(locs)))
-
-    for i, loc in enumerate(locs):
-        start = max(0, loc - int(wlen/2))
-        end = min(loc + int(wlen/2) + 1, len(s))
-        w = s[start:end]
-        p = s[loc]
-        sda[i] = p - np.mean(w)
-
-    sortIdx = np.flip(np.argsort(sda))
-
-    locs = locs[sortIdx][0:3]
-    peaks = s[locs]
-
-    return locs, peaks
-
-
-
-def find_peaks_entropy(s, options):
-    """
-        Select peaks based on the difference between the entropy computed with and without the central peak
-        (Palshikar, 2009)
-    """
-    wlen = options["wlen"]
-
-    locs, _ = scipy.signal.find_peaks(s)
-
-    # filter out locs for which we don't have enough neighbours
-    locs = np.array([l for l in locs if l > int(wlen/2) and l < len(s)-int(wlen/2)])
-
-    entropyDiff = np.empty((len(locs)))
-
-    for i, loc in enumerate(locs):
-        start = max(0, loc - int(wlen/2))
-        end = min(loc + int(wlen/2) + 1, len(s))
-
-        w0 = s[start:end]
-        w1 = np.concatenate((s[start:loc], s[loc+1:end]))
-        peak = s[loc]
-
-        kernel0 = scipy.stats.gaussian_kde(w0)
-        kernel1 = scipy.stats.gaussian_kde(w1)
-        e0 = scipy.stats.entropy(kernel0(w0))
-        e1 = scipy.stats.entropy(kernel1(w1))
-
-        entropyDiff[i] = e0 - e1
-
-    sortIdx = np.flip(np.argsort(entropyDiff))
-
-    locs = locs[sortIdx][0:3]
-    peaks = s[locs]
-
-    return locs, peaks
-
-# end Palishkar methods
-#--------------------------------
-
-def find_peaks_stddev(s, options):
-    """
-        Select peaks based on peak's number of standard deviations from the mean
-    """
-    wlen = options["wlen"]
-
-    locs, _ = scipy.signal.find_peaks(s)
-
-    # filter out locs for which we don't have enough neighbours
-    locs = np.array([l for l in locs if l > int(wlen/2) and l < len(s)-int(wlen/2)])
-
-    ndev = np.empty((len(locs)))
-
-    for i, loc in enumerate(locs):
-        start = max(0, loc - int(wlen/2))
-        end = min(loc + int(wlen/2) + 1, len(s))
-        w = s[start:end]
-        p = s[loc]
-        mean = np.mean(w)
-        std = np.std(w)
-        ndev[i] = (p - mean)/std
-
-    sortIdx = np.flip(np.argsort(ndev))
-
-    locs = locs[sortIdx][0:3]
-    peaks = s[locs]
-
-    return locs, peaks
-
-
-def find_peaks_iwv(s, options):
-    """
-        Select peaks based on intensity weighted variance
-        (Jarman et al., 2003)
-    """
-    wlen = options["wlen"]
-
-    if wlen % 2 == 0:
-        wlen += 1
-
-    locs, _ = scipy.signal.find_peaks(s)
-
-    # filter out locs for which we don't have enough neighbours
-    locs = np.array([l for l in locs if l > int(wlen/2) and l < len(s)-int(wlen/2)])
-
-    ivw = np.empty((len(locs)))
-
-    for i, loc in enumerate(locs):
-        start = max(0, loc - int(wlen/2))
-        end = min(loc + int(wlen/2) + 1, len(s))
-        w = s[start:end]
-        p = s[loc]
-        m = int(wlen/2)
-
-        ivw[i] = np.sum(w * np.square(np.arange(wlen) - m))/np.sum(w)
-
-    sortIdx = np.argsort(ivw)
-
-    locs = locs[sortIdx][0:3]
-    peaks = s[locs]
-
-    return locs, peaks
 
 
 #-------------------------------------------------------------------------------------------------------------------------
