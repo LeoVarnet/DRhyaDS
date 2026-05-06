@@ -17,16 +17,16 @@ def avg_AMa_from_signal(sig, sr):
     rms = np.sqrt(np.mean(sig*sig))
     sig /= rms
 
-    AMspec, fc, f_spectrum, step = AMa_spectrum(sig, sr)
+    AMspec, fc, freqs, step = AMa_spectrum(sig, sr)
     avgAMa = np.mean(AMspec, 1)
 
-    nonzero = np.nonzero(f_spectrum > 100)
+    nonzero = np.nonzero(freqs > 100)
     if len(nonzero[0]) != 0:
-        cutoff = np.nonzero(f_spectrum > 100)[0][0]
-        f_spectrum = f_spectrum[:cutoff]
+        cutoff = np.nonzero(freqs > 100)[0][0]
+        freqs = freqs[:cutoff]
         avgAMa = avgAMa[:cutoff]
 
-    return (avgAMa, f_spectrum)
+    return (avgAMa, freqs)
 
 def avg_AMa_from_file(path, maxLen = 30):
     sig, sr = librosa.load(path, sr=None)
@@ -39,15 +39,15 @@ def f0M_from_signal(sig, sr):
     rms = np.sqrt(np.mean(sig*sig))
     sig /= rms
 
-    f0Mspec, f_spectrum, step = f0M_spectrum(sig, sr)
+    f0Mspec, freqs, step = f0M_spectrum(sig, sr)
 
-    nonzero = np.nonzero(f_spectrum > 100)
+    nonzero = np.nonzero(freqs > 100)
     if len(nonzero[0]) != 0:
-        cutoff = np.nonzero(f_spectrum > 100)[0][0]
-        f_spectrum = f_spectrum[:cutoff]
-        avgAMa = avgAMa[:cutoff]
+        cutoff = np.nonzero(freqs > 100)[0][0]
+        freqs = freqs[:cutoff]
+        f0Mspec = f0Mspec[:cutoff]
 
-    return (f0Mspec, f_spectrum)
+    return (f0Mspec, freqs)
 
 def f0M_from_file(path, maxLen = 30):
     sig, sr = librosa.load(path, sr = None)
@@ -76,7 +76,7 @@ def process_single(recording):
 
     return f_spectra, avgAMa
 
-def process_corpus(corpusDir, sliceDuration = -1, exclude_langs = []):
+def compute_spectra(corpusDir, sliceDuration = -1, exclude_langs = []):
 
     result = dict()
 
@@ -89,7 +89,7 @@ def process_corpus(corpusDir, sliceDuration = -1, exclude_langs = []):
         path = corpusDir + '/' + lang
         files = glob.glob("*.wav", root_dir=path)
 
-        specList = []
+        specDict = dict()
 
         for recording in files:
 
@@ -101,30 +101,39 @@ def process_corpus(corpusDir, sliceDuration = -1, exclude_langs = []):
             for i in range(numSlices):
                 print(f"[{index}/{count}] processing recording '{recording} (slice {i+1}/{numSlices})'...", end='', flush=True)
 
-                sigSlice = sig[i * sliceLen : min(len(sig), (i+1)*sliceLen)]
-                ### ADDED BY LEO
-                if sliceDuration > 0:
-                    # print(len(sr * sliceDuration))
-                    # print(len(sigSlice))
-                    np.multiply(sigSlice,scipy.signal.windows.hann(len(sigSlice)))
-                ### END: ADDED BY LEO
-                avgAMa, f_spectra = avg_AMa_from_signal(sigSlice, sr)
-
                 name = f"{recording}_{i}" if sliceDuration > 0 else recording
-                specList.append({"name": name, "f_spectrum": f_spectra, "AMa": avgAMa})
+
+                # slicing and windowing
+                sigSlice = sig[i * sliceLen : min(len(sig), (i+1)*sliceLen)]
+
+                if sliceDuration > 0:
+                    np.multiply(sigSlice,scipy.signal.windows.hann(len(sigSlice)))
+
+                # compute spectra
+                avgAMa, freqsAMa = avg_AMa_from_signal(sigSlice, sr)
+                f0M, freqsF0M = f0M_from_signal(sigSlice, sr)
+
+                # append item to result
+                specDict.update({
+                    name : {
+                        "AMa": {
+                            "freqs": freqsAMa,
+                            "spectrum": avgAMa,
+                        },
+                        "f0M": {
+                            "freqs": freqsF0M,
+                            "spectrum": f0M
+                        },
+                    }
+                })
+
                 print("done")
 
             index += 1
 
-        result[lang] = specList
+        result[lang] = specDict
 
     return result
-    # if args.plot:
-    #     plot_corpus_internal(result)
-
-    # if args.out:
-    #     with open(args.out, 'wb') as f:
-    #         pickle.dump(result, f)
 
 #-------------------------------------------------------------------------------------------------------------------------
 # Smoothing
@@ -532,142 +541,8 @@ def find_peaks_cwt(s, options):
 
 
 #-------------------------------------------------------------------------------------------------------------------------
-# Functions for plotting peaks and peak histograms
+# wip debug plotting for cwt method
 #-------------------------------------------------------------------------------------------------------------------------
-
-def plot_peaks(axs,
-               f_spectrums,
-               AMspecs,
-               find_peaks,
-               find_options,
-               baseline_remove = None,
-               baseline_options = None,
-               smooth = None,
-               smooth_options = None):
-    """
-        Plot spectrum peaks and peak locations histogram for a set of spectrums
-        (e.g. all spectrum for a given language), using find_peaks method with options
-    """
-    AMlocs = []
-
-    for f_spectra, AMspec in zip(f_spectrums, AMspecs):
-
-        logAMspec = 10*np.log10(AMspec)
-        s = logAMspec
-
-        # smooth
-        if smooth != None:
-            s = smooth(s, smooth_options)
-
-        # baseline removal
-        if baseline_remove != None:
-            s = baseline_remove(s, baseline_options)
-
-        # peak selection
-        locs, peaks, *rest = find_peaks(s, find_options)
-
-        AMlocs.extend(f_spectra[locs])
-
-        axs[0].plot(f_spectra, logAMspec)
-        axs[0].scatter(f_spectra[locs], peaks - s[locs] + logAMspec[locs], marker=7, color='red', zorder=len(AMspecs))
-
-    axs[1].hist(AMlocs, bins=f_spectra)
-
-def plot_peaks_per_language(corpus,
-                            name,
-                            find_peaks,
-                            find_options,
-                            baseline_remove = None,
-                            baseline_options = None,
-                            smooth = None,
-                            smooth_options = None):
-    """
-        Plot peaks and peak histogram for each language, using find_peaks method with options.
-    """
-
-    print(f"Computing peaks with method {name}...", end='', flush=True)
-
-    fig, axs = plt.subplots(len(corpus.keys()), 2, figsize=(5, 10), layout="constrained")
-
-    for langIndex, (lang, specList) in enumerate(corpus.items()):
-        names, f_spectrums, AMspecs = zip(*specList)
-
-        plot_peaks(axs[langIndex], f_spectrums, AMspecs, find_peaks, find_options, baseline_remove, baseline_options, smooth, smooth_options)
-
-        axs[langIndex][0].set_title(lang)
-        axs[langIndex][0].set_xscale('log')
-        axs[langIndex][1].set_xscale('log')
-
-    print("done")
-
-    fig.suptitle(name)
-
-def compute_peaks(corpus):
-
-    for method in enumerate(methods):
-
-        name = method[0]
-        args = method[1:]
-
-        for langItem in corpus.items():
-            lang, specList = langItem
-
-            for recItem in specList:
-                name, f_spectrum, AMspec = recItem
-
-                logAMspec = 10*np.log10(AMspec)
-                s = logAMspec
-
-                # smooth
-                if smooth != None:
-                    s = smooth(s, smooth_options)
-
-                # baseline removal
-                if baseline_remove != None:
-                    s = baseline_remove(s, baseline_options)
-
-                # peak selection
-                locs, peaks, *rest = find_peaks(s, find_options)
-
-                recItem.extend(locs, peaks, *rest)
-
-    return corpus
-
-def plot_peaks_histogram(ax,
-                         f_spectrums,
-                         AMspecs,
-                         find_peaks,
-                         find_options,
-                         baseline_remove = None,
-                         baseline_options = None,
-                         smooth = None,
-                         smooth_options = None):
-    """
-        Plot peak histogram for a set of spectrums (e.g. all spectrum for a given language),
-        using find_peaks method with options
-    """
-    AMlocs = []
-
-    for f_spectra, AMspec in zip(f_spectrums, AMspecs):
-
-        logAMspec = 10*np.log10(AMspec)
-        s = logAMspec
-
-        # smooth
-        if smooth != None:
-            s = smooth(s, smooth_options)
-
-        # baseline removal
-        if baseline_remove != None:
-            s = baseline_remove(s, baseline_options)
-
-        # peak selection
-        locs, peaks, *rest = find_peaks(s, find_options)
-
-        AMlocs.extend(f_spectra[locs])
-
-    ax.hist(AMlocs, bins=f_spectra)
-
 
 def reconstruct_from_cwt(cwtData, scales):
 
@@ -693,70 +568,69 @@ def reconstruct_from_cwt(cwtData, scales):
 
     return r
 
+# def plot_peaks_on_spectra(ax,
+#                           specFreqs,
+#                           AMspecs,
+#                           find_peaks,
+#                           find_options,
+#                           baseline_remove = None,
+#                           baseline_options = None,
+#                           smooth = None,
+#                           smooth_options = None):
 
-def plot_peaks_on_spectra(ax,
-                          specFreqs,
-                          AMspecs,
-                          find_peaks,
-                          find_options,
-                          baseline_remove = None,
-                          baseline_options = None,
-                          smooth = None,
-                          smooth_options = None):
+#     for freqs, AMspec in zip(specFreqs, AMspecs):
 
-    for freqs, AMspec in zip(specFreqs, AMspecs):
+#         logAMspec = 10*np.log10(AMspec)
+#         s = logAMspec
 
-        logAMspec = 10*np.log10(AMspec)
-        s = logAMspec
+#         # smooth
+#         if smooth != None:
+#             s = smooth(s, smooth_options)
 
-        # smooth
-        if smooth != None:
-            s = smooth(s, smooth_options)
+#         # baseline removal
+#         if baseline_remove != None:
+#             s = baseline_remove(s, baseline_options)
+#             ax.plot(freqs, s)
 
-        # baseline removal
-        if baseline_remove != None:
-            s = baseline_remove(s, baseline_options)
-            ax.plot(freqs, s)
+#         # peak selection
+#         if find_peaks == find_peaks_cwt:
+#             find_options["show_ridge_lines"] = True
 
-        # peak selection
-        if find_peaks == find_peaks_cwt:
-            find_options["show_ridge_lines"] = True
+#         locs, peaks, *rest = find_peaks(s, find_options)
 
-        locs, peaks, *rest = find_peaks(s, find_options)
+#         peak_colors=['red', 'green', 'blue']
 
-        peak_colors=['red', 'green', 'blue']
+#         if len(rest):
+#             peak_scale_indices, scales, cwtData = rest
 
-        if len(rest):
-            peak_scale_indices, scales, cwtData = rest
+#             #TEST reconstruction
+#             #r = reconstruct_from_cwt(cwtData, scales)
+#             #ax.plot(freqs, r)
 
-            #TEST reconstruction
-            #r = reconstruct_from_cwt(cwtData, scales)
-            #ax.plot(freqs, r)
+#             # NOTE reconstruct with only coeffs corresponding to peak widths
+#             for i, scaleIndex in enumerate(peak_scale_indices):
+#                 print(f"scaleIndex: {scaleIndex} ({peak_colors[i]})")
 
-            # NOTE reconstruct with only coeffs corresponding to peak widths
-            for i, scaleIndex in enumerate(peak_scale_indices):
-                print(f"scaleIndex: {scaleIndex} ({peak_colors[i]})")
+#                 peakCoeffs = cwtData[scaleIndex:]
+#                 peakScales = scales[scaleIndex:]
 
-                peakCoeffs = cwtData[scaleIndex:]
-                peakScales = scales[scaleIndex:]
-
-                print("peak coeffs:")
-                print(peakCoeffs)
-                print("peak scales:")
-                print(peakScales)
+#                 print("peak coeffs:")
+#                 print(peakCoeffs)
+#                 print("peak scales:")
+#                 print(peakScales)
 
 
-                r = reconstruct_from_cwt(peakCoeffs, peakScales)
-                print(r)
+#                 r = reconstruct_from_cwt(peakCoeffs, peakScales)
+#                 print(r)
 
-                #ax.plot(freqs, r, color = peak_colors[i])
+#                 #ax.plot(freqs, r, color = peak_colors[i])
 
-                ax.plot(freqs, cwtData[scaleIndex]/scales[scaleIndex]**0.5, color=peak_colors[i])
+#                 ax.plot(freqs, cwtData[scaleIndex]/scales[scaleIndex]**0.5, color=peak_colors[i])
 
-        ax.plot(freqs, logAMspec)
-        ax.scatter(freqs[locs], peaks - s[locs] + logAMspec[locs], marker=7, c=peak_colors, zorder=len(AMspecs))
+#         ax.plot(freqs, logAMspec)
+#         ax.scatter(freqs[locs], peaks - s[locs] + logAMspec[locs], marker=7, c=peak_colors, zorder=len(AMspecs))
 
-    ax.set_xscale('log')
+#     ax.set_xscale('log')
 
 #-------------------------------------------------------------------------------------------------------------------------
 # Main program
@@ -915,7 +789,7 @@ methods_palishkar = [
     ],
 ]
 
-methods = [
+methods_cwt = [
     [
         "cwt_s0.1-20_dj0.1",
         find_peaks_cwt,
@@ -936,12 +810,15 @@ methods = [
 
 ]
 
-def plot_single_spectrum_peaks_for_all_methods(title, specFreqs, AMspec):
+def plot_single_spectrum_peaks_for_all_methods(title, specFreqs, AMspec, methods):
     """
         Plot the peaks selected by each method on a single spectrum
     """
 
     fig, axs = plt.subplots(len(methods), 1, figsize=(10, 10), layout="constrained")
+    if len(methods) == 1:
+        axs = [axs]
+
     for line, method in enumerate(methods):
         name = method[0]
         args = method[1:]
@@ -971,20 +848,32 @@ def plot_sanity_check_modnoise():
 
     plt.plot(t, noise)
     plt.plot(t, sig)
-    plot_single_spectrum_peaks_for_all_methods("Modulated Noise", freqs, AMspec)
+
+    methods = [
+        [
+            "cwt_s0.1-20_dj0.1",
+            find_peaks_cwt,
+            {
+                "wmin": 1,
+                "wmax": 20,
+            }
+        ]
+    ]
+
+    plot_single_spectrum_peaks_for_all_methods("Modulated Noise", freqs, AMspec, methods)
 
     plt.show();
 
-def compute_peaks_from_AMa(f_spectrum,
-                           AMspec,
-                           find_peaks,
-                           find_options,
-                           baseline_remove = None,
-                           baseline_options = None,
-                           smooth = None,
-                           smooth_options = None):
-    logAMspec = 10*np.log10(AMspec)
-    s = logAMspec
+def compute_peaks_for_spectrum(freqs,
+                               spectrum,
+                               find_peaks,
+                               find_options,
+                               baseline_remove = None,
+                               baseline_options = None,
+                               smooth = None,
+                               smooth_options = None):
+
+    s = 10*np.log10(spectrum)
 
     # smooth
     if smooth != None:
@@ -999,33 +888,74 @@ def compute_peaks_from_AMa(f_spectrum,
 
     peak_data = {"locs": locs, "peaks": peaks}
 
-    if len(rest):
-        peak_scale_indices, scales, cwtData = rest
-        peak_data.update({"cwt_scales": scales, "cwtData": cwtData, "cwt_peak_indices": peak_scale_indices})
+    # if len(rest):
+    #     peak_scale_indices, scales, cwtData = rest
+    #     peak_data.update({"cwt_scales": scales, "cwtData": cwtData, "cwt_peak_indices": peak_scale_indices})
 
     return peak_data
 
-def compute_peaks(corpus):
+def compute_peaks(corpus, methods):
 
-    for method in methods:
-        method_name = method[0]
-        args = method[1:]
+    for lang in corpus.values():
+        for rec in lang.values():
+            AMa = rec["AMa"]
+            f0M = rec["f0M"]
 
-        print(f"Computing peaks with method {method_name}...", end='', flush=True)
+            # compute AMa peaks
+            AMaPeaks = dict()
 
-        for specList in corpus.values():
-            for rec in specList:
+            for method in methods:
+                method_name = method[0]
+                args = method[1:]
 
-                f_spectrum = rec["f_spectrum"]
-                AMspec = rec["AMa"]
+                peak_data = compute_peaks_for_spectrum(AMa['freqs'], AMa['spectrum'], *args)
+                AMaPeaks.update({method_name: peak_data})
 
-                peak_data = compute_peaks_from_AMa(f_spectrum, AMspec, *args)
+            AMa['peaks'] = AMaPeaks
 
-                rec.update({method_name: peak_data})
+            # compute f0M peaks
+            f0MPeaks = dict()
 
-        print("done")
+            for method in methods:
+                method_name = method[0]
+                args = method[1:]
+
+                peak_data = compute_peaks_for_spectrum(f0M['freqs'], f0M['spectrum'], *args)
+                f0MPeaks.update({method_name: peak_data})
+
+            f0M['peaks'] = f0MPeaks
 
     return corpus
+
+
+def plot_peaks_on_spectrum(title, obj):
+
+    freqs = obj['freqs']
+    spectrum = obj['spectrum']
+    peaks = obj['peaks']
+    logSpec = 10*np.log10(spectrum)
+
+
+    fig, axs = plt.subplots(len(peaks), 1, figsize=(10, 10), layout="constrained")
+    if len(peaks) == 1:
+        axs = [axs]
+
+    peak_colors=['red', 'green', 'blue']
+
+    for line, (methodName, methodPeaks) in enumerate(peaks.items()):
+
+        locs = methodPeaks['locs']
+        peakValues = methodPeaks['peaks']
+
+        ax = axs[line]
+
+        ax.plot(freqs, logSpec)
+        ax.scatter(freqs[locs], peakValues, marker=7, c=peak_colors)
+        ax.set_xscale('log')
+        ax.set_title(methodName)
+
+    fig.suptitle(title);
+
 
 def plot_method_lang_histograms(corpus):
 
@@ -1064,6 +994,43 @@ def plot_method_lang_histograms(corpus):
     plt.show()
 
 
+def plot_peaks_histogram(ax,
+                         f_spectrums,
+                         AMspecs,
+                         find_peaks,
+                         find_options,
+                         baseline_remove = None,
+                         baseline_options = None,
+                         smooth = None,
+                         smooth_options = None):
+    """
+        Plot peak histogram for a set of spectrums (e.g. all spectrum for a given language),
+        using find_peaks method with options
+    """
+    AMlocs = []
+
+    for f_spectra, AMspec in zip(f_spectrums, AMspecs):
+
+        logAMspec = 10*np.log10(AMspec)
+        s = logAMspec
+
+        # smooth
+        if smooth != None:
+            s = smooth(s, smooth_options)
+
+        # baseline removal
+        if baseline_remove != None:
+            s = baseline_remove(s, baseline_options)
+
+        # peak selection
+        locs, peaks, *rest = find_peaks(s, find_options)
+
+        AMlocs.extend(f_spectra[locs])
+
+    ax.hist(AMlocs, bins=f_spectra)
+
+
+
 class NumpyEncoder(json.JSONEncoder):
     """ Special json encoder for numpy types """
     def default(self, obj):
@@ -1075,78 +1042,266 @@ class NumpyEncoder(json.JSONEncoder):
             return obj.tolist()
         return json.JSONEncoder.default(self, obj)
 
+class NumpyDecoder(json.JSONDecoder):
+    """ Special json decoder, loads numeric lists into numpy arrays """
+    def __init__(self, **kwargs):
+        kwargs["object_pairs_hook"] = self.object_pairs_hook
+        super().__init__(**kwargs)
+
+    def object_pairs_hook(self, tuples):
+        res = []
+        for k, v in tuples:
+            if isinstance(v, list) and isinstance(v[0], (int, float)):
+                res.append((k, np.asarray(v)))
+            else:
+                res.append((k, v))
+
+        return dict(res)
+
+def run_compute_spectra(args):
+    if os.path.isfile(args.input):
+        # input is a single audio file
+        pass
+    elif os.path.isdir(args.input):
+        # input is a corpus directory
+        print("Preprocessing corpus...")
+        corpus = compute_spectra(args.input)
+        print("ok")
+        print(f"Writing spectra to {args.out} ...", end='', flush=True)
+
+        with open(args.out, 'wb') as f:
+            pickle.dump(corpus, f)
+        print("ok")
+    else:
+        print(f"Error: couldn't find corpus {args.input}")
+        exit(-1)
+
+def run_find_peaks(args):
+    print("Loading corpus spectra...", end='', flush=True)
+    with open(args.spectra, 'rb') as f:
+        corpus = pickle.load(f)
+    print("ok")
+
+    methods = [
+         [
+             "cwt_s0.1-20_dj0.1",
+             find_peaks_cwt,
+             {
+                 "wmin": 1,
+                 "wmax": 20,
+             }
+         ]
+    ]
+
+    corpusWithPeaks = compute_peaks(corpus, methods)
+
+    print(f"Writing results to {args.out} ...", end='', flush=True)
+    with open(args.out, 'w') as f:
+        json.dump(corpusWithPeaks, f, cls=NumpyEncoder)
+    print("ok")
+
+
+def run_plot_peaks(args):
+
+    print("Loading corpus peaks and spectra...", end='', flush=True)
+    with open(args.peaks, 'rb') as f:
+        corpus = json.load(f, cls=NumpyDecoder)
+    print("ok")
+
+    rec = None
+    for lang in corpus.values():
+        if args.name in lang:
+            rec = lang[args.name]
+            break
+
+    if rec == None:
+        print(f"Error: could not find recording '{args.name}' in corpus spectra")
+        exit(-1)
+
+    plot_peaks_on_spectrum('AMa spectrum', rec['AMa'])
+    plot_peaks_on_spectrum('f0M spectrum', rec['f0M'])
+    plt.show()
+
+def run_plot_histograms(args):
+
+    print("Loading corpus peaks and spectra...", end='', flush=True)
+    with open(args.peaks, 'rb') as f:
+        corpus = json.load(f, cls=NumpyDecoder)
+    print("ok")
+
+    # prepare subplots
+
+    firstLang = next(iter(corpus.values()))
+    firstRec = next(iter(firstLang.values()))
+    methodCount = len(firstRec['AMa']['peaks'])
+
+    fig, axs = plt.subplots(len(corpus.keys()), methodCount, figsize=(3 * methodCount, 10), layout="constrained", squeeze=False)
+
+    for line, (lang, specList) in enumerate(corpus.items()):
+
+        # collect peak locations per peak-finding method
+        peakMethods = dict()
+        freqs = []
+
+        for rec in specList.values():
+            AMa = rec['AMa']
+            freqs = AMa['freqs']
+            spectrum = AMa['spectrum']
+            peaks = AMa['peaks']
+
+            for methodName, methodPeaks in peaks.items():
+                if methodName not in peakMethods:
+                    peakMethods[methodName] = []
+
+                peakMethods[methodName].extend(freqs[methodPeaks['locs']])
+
+        # plot histogram for this language
+        axs[line][0].set_ylabel(lang)
+
+        for col, (methodName, peaks) in enumerate(peakMethods.items()):
+            ax = axs[line][col]
+            ax.hist(peaks, bins = freqs)
+            ax.set_xscale('log')
+
+            axs[0][col].set_title(methodName)
+
+    plt.show()
+
+
+def run_debug_plot_cwt(args):
+    pass
+
+
+   #  if args.single:
+   #      ext = os.path.splitext(args.input)[1]
+
+   #      if ext == ".wav":
+   #          name = os.path.basename(args.input)
+   #          freqs, AMspec = process_single(args.input)
+
+   #          if args.out:
+
+   #              print(f"Caching results to {args.out} ...", end='', flush=True)
+   #              with open(args.out, 'wb') as f:
+   #                  pickle.dump((name, freqs, AMspec), f)
+   #              print("ok")
+   #          else:
+   #              print("note: you can pass --out argument to store pre-processed recording to a file.")
+   #      else:
+   #          print("Loading AM spectrum...", end='', flush=True)
+   #          with open(args.input, "rb") as f:
+   #              name, freqs, AMspec = pickle.load(f)
+   #          print("ok")
+
+   #      plot_single_spectrum_peaks_for_all_methods(name, freqs, AMspec, methods)
+
+   #  else:
+   #      if os.path.isdir(args.input):
+   #          print("Preprocessing corpus...")
+   #          corpus = process_corpus(args.input, args.slice, exclude_langs = ["Marathi", "Turkish", "Zulu", "Basque"])
+   #          print("ok")
+
+   #          if args.cache_spectra:
+   #              print(f"Caching spectra to {args.cache_spectra} ...", end='', flush=True)
+
+   #              with open(args.cache_spectra, 'wb') as f:
+   #                  pickle.dump(corpus, f)
+   #              print("ok")
+   #          else:
+   #              print("note: you can pass --cache-spectra argument to store pre-processed corpus to a file.")
+
+   #      elif os.path.exists(args.input):
+   #          print("Loading corpus AM spectra...", end='', flush=True)
+   #          with open(args.input, "rb") as f:
+   #              corpus = pickle.load(f)
+   #          print("ok")
+   #      else:
+   #          print(f"Error: couldn't find corpus {args.input}")
+   #          exit(-1)
+
+   #      corpus = compute_peaks(corpus, methods)
+
+   #      if args.out:
+   #          print(f"Writing results to {args.out} ...", end='', flush=True)
+
+   #          if args.json:
+   #              with open(args.out, 'w') as f:
+   #                  json.dump(corpus, f, cls=NumpyEncoder)
+   #          else:
+   #              with open(args.out, 'wb') as f:
+   #                 pickle.dump(corpus, f)
+
+   #          print("ok")
+
+   #      plot_method_lang_histograms(corpus)
+
+
+
+
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description = "This script offers several subcommands to find and compare peaks in AMa and f0M spectra of a cross-linguistic speech corpora using a collection of peak-finding methods")
+    subparsers = parser.add_subparsers(required = True)
 
-    parser.add_argument("--out")
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--cache-spectra")
-    parser.add_argument("--single", action="store_true")
-    parser.add_argument("--slice", default=-1, type=int)
-    parser.add_argument("input")
+    # compute-spectra command
+    computeSpectraParser = subparsers.add_parser("compute-spectra",
+                                                 description = "Compute AMa and f0M spectra from a corpus or single file")
+    computeSpectraParser.add_argument("--out",
+                                      required = True,
+                                      help = "output file containing the corpus' spectra")
+
+    computeSpectraParser.add_argument("input",
+                                      help = "corpus directory or single wav file")
+
+    computeSpectraParser.set_defaults(func = run_compute_spectra)
+
+    # find-peaks command
+    findPeaksParser = subparsers.add_parser("find-peaks",
+                                            description = "Find peaks in AMa and f0M spectra using a collection of peak-finding methods")
+    findPeaksParser.add_argument("--out",
+                                 required = True,
+                                 help = "output json file containing the spectra and peaks")
+
+    findPeaksParser.add_argument("spectra",
+                                 help = "input spectra file, as produced by the compute-spectra command")
+
+    findPeaksParser.set_defaults(func = run_find_peaks)
+
+    # plot-peaks command
+    plotSpectraParser = subparsers.add_parser("plot-peaks",
+                                              description = "Plot peaks on spectra for a given recording")
+    plotSpectraParser.add_argument("--name",
+                                   required = True,
+                                   help = "name of the recording to plot")
+
+    plotSpectraParser.add_argument("--method",
+                                   required = False,
+                                   help = "select a single peak-finding method to plot")
+
+    plotSpectraParser.add_argument("peaks",
+                                   help = "peaks file, as produced by the find-peaks command")
+
+    plotSpectraParser.set_defaults(func = run_plot_peaks)
+
+    # plot-histogram command
+    plotHistParser = subparsers.add_parser("plot-histograms",
+                                           description = "Plot a peak histogram for each language, using peaks found by the CWT method")
+    plotHistParser.add_argument("peaks",
+                                help = "peaks file, as produced by the find-peaks command")
+
+    plotHistParser.set_defaults(func = run_plot_histograms)
+
+    # debug-plot-cwt
+    debugPlotCWTParser = subparsers.add_parser("debug-plot-cwt",
+                                               description = "Produces a debug plot of the CWT method showing how it selects peaks in the wavelet spectrogram")
+    debugPlotCWTParser.add_argument("--name",
+                                    required = True,
+                                    help = "name of the recording to plot")
+
+    debugPlotCWTParser.add_argument("spectra",
+                                    help = "spectra file, as produced by the compute-spectra command")
+
+    debugPlotCWTParser.set_defaults(func = run_debug_plot_cwt)
 
     args = parser.parse_args()
-
-    if args.single:
-        ext = os.path.splitext(args.input)[1]
-
-        if ext == ".wav":
-            name = os.path.basename(args.input)
-            freqs, AMspec = process_single(args.input)
-
-            if args.out:
-
-                print(f"Caching results to {args.out} ...", end='', flush=True)
-                with open(args.out, 'wb') as f:
-                    pickle.dump((name, freqs, AMspec), f)
-                print("ok")
-            else:
-                print("note: you can pass --out argument to store pre-processed recording to a file.")
-        else:
-            print("Loading AM spectrum...", end='', flush=True)
-            with open(args.input, "rb") as f:
-                name, freqs, AMspec = pickle.load(f)
-            print("ok")
-
-        plot_single_spectrum_peaks_for_all_methods(name, freqs, AMspec)
-
-    else:
-        if os.path.isdir(args.input):
-            print("Preprocessing corpus...")
-            corpus = process_corpus(args.input, args.slice, exclude_langs = ["Marathi", "Turkish", "Zulu", "Basque"])
-            print("ok")
-
-            if args.cache_spectra:
-                print(f"Caching spectra to {args.cache_spectra} ...", end='', flush=True)
-
-                with open(args.cache_spectra, 'wb') as f:
-                    pickle.dump(corpus, f)
-                print("ok")
-            else:
-                print("note: you can pass --out argument to store pre-processed corpus to a file.")
-
-        elif os.path.exists(args.input):
-            print("Loading corpus AM spectra...", end='', flush=True)
-            with open(args.input, "rb") as f:
-                corpus = pickle.load(f)
-            print("ok")
-        else:
-            print(f"Error: couldn't find corpus {args.input}")
-            exit(-1)
-
-        corpus = compute_peaks(corpus)
-
-        if args.out:
-            print(f"Writing results to {args.out} ...", end='', flush=True)
-
-            if args.json:
-                with open(args.out, 'w') as f:
-                    json.dump(corpus, f, cls=NumpyEncoder)
-            else:
-                with open(args.out, 'wb') as f:
-                   pickle.dump(corpus, f)
-
-            print("ok")
-
-        plot_method_lang_histograms(corpus)
+    args.func(args)
