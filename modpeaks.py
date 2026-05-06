@@ -35,7 +35,7 @@ def avg_AMa_from_file(path, maxLen = 30):
 
     return avg_AMa_from_signal(sig, sr)
 
-def avg_f0M_from_signal(sig, sr):
+def f0M_from_signal(sig, sr):
     rms = np.sqrt(np.mean(sig*sig))
     sig /= rms
 
@@ -49,12 +49,12 @@ def avg_f0M_from_signal(sig, sr):
 
     return (f0Mspec, f_spectrum)
 
-def avg_f0M_from_file(path, maxLen = 30):
+def f0M_from_file(path, maxLen = 30):
     sig, sr = librosa.load(path, sr = None)
     maxSamples = sr * maxLen
     sig = sig[:min(len(sig), maxSamples)]
 
-    return avg_f0M_from_signal(sig, sr)
+    return f0M_from_signal(sig, sr)
 
 def plot_corpus_internal(corpus):
 

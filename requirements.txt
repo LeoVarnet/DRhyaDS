@@ -4,3 +4,4 @@ matplotlib==3.9.2
 numpy==2.0.2
 pyTMST @ git+https://github.com/martinfouilleul/pyTMST@fix-f0M_spectrum-dim-mismatch
 scipy==1.14.1
+PyWavelets==1.7.0
