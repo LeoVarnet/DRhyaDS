@@ -79,6 +79,7 @@ def process_single(recording):
 def compute_spectra(corpusDir, sliceDuration = -1, exclude_langs = []):
 
     result = dict()
+    freqs = []
 
     count = len(glob.glob("**/*.wav", root_dir=corpusDir, recursive=True))
     index = 1
@@ -109,19 +110,18 @@ def compute_spectra(corpusDir, sliceDuration = -1, exclude_langs = []):
                 if sliceDuration > 0:
                     np.multiply(sigSlice,scipy.signal.windows.hann(len(sigSlice)))
 
-                # compute spectra
-                avgAMa, freqsAMa = avg_AMa_from_signal(sigSlice, sr)
-                f0M, freqsF0M = f0M_from_signal(sigSlice, sr)
+                # compute spectra.
+                #NOTE(martin): freqs is always the same (it's the freqs of the gamma-tone filters)
+                avgAMa, freqs = avg_AMa_from_signal(sigSlice, sr)
+                f0M, _ = f0M_from_signal(sigSlice, sr)
 
                 # append item to result
                 specDict.update({
                     name : {
                         "AMa": {
-                            "freqs": freqsAMa,
                             "spectrum": avgAMa,
                         },
                         "f0M": {
-                            "freqs": freqsF0M,
                             "spectrum": f0M
                         },
                     }
@@ -132,6 +132,11 @@ def compute_spectra(corpusDir, sliceDuration = -1, exclude_langs = []):
             index += 1
 
         result[lang] = specDict
+
+    result = {
+        "freqs": freqs,
+        "langs": result,
+    }
 
     return result
 
@@ -777,7 +782,7 @@ methods_palishkar = [
         }
     ],
     [
-        "fit5_sda_w10",
+        "fit5_asd_w10",
         find_peaks_asd,
         {
             "wlen": 10
@@ -873,7 +878,8 @@ def compute_peaks_for_spectrum(freqs,
                                smooth = None,
                                smooth_options = None):
 
-    s = 10*np.log10(spectrum)
+    raw = 10*np.log10(spectrum)
+    s = raw
 
     # smooth
     if smooth != None:
@@ -886,6 +892,9 @@ def compute_peaks_for_spectrum(freqs,
     # peak selection
     locs, peaks, *rest = find_peaks(s, find_options)
 
+    # re-adjust peaks on raw signal
+    peaks = peaks - s[locs] + raw[locs]
+
     peak_data = {"locs": locs, "peaks": peaks}
 
     # if len(rest):
@@ -896,7 +905,10 @@ def compute_peaks_for_spectrum(freqs,
 
 def compute_peaks(corpus, methods):
 
-    for lang in corpus.values():
+    freqs = corpus["freqs"]
+    langs = corpus["langs"]
+
+    for lang in langs.values():
         for rec in lang.values():
             AMa = rec["AMa"]
             f0M = rec["f0M"]
@@ -908,7 +920,7 @@ def compute_peaks(corpus, methods):
                 method_name = method[0]
                 args = method[1:]
 
-                peak_data = compute_peaks_for_spectrum(AMa['freqs'], AMa['spectrum'], *args)
+                peak_data = compute_peaks_for_spectrum(freqs, AMa['spectrum'], *args)
                 AMaPeaks.update({method_name: peak_data})
 
             AMa['peaks'] = AMaPeaks
@@ -920,7 +932,7 @@ def compute_peaks(corpus, methods):
                 method_name = method[0]
                 args = method[1:]
 
-                peak_data = compute_peaks_for_spectrum(f0M['freqs'], f0M['spectrum'], *args)
+                peak_data = compute_peaks_for_spectrum(freqs, f0M['spectrum'], *args)
                 f0MPeaks.update({method_name: peak_data})
 
             f0M['peaks'] = f0MPeaks
@@ -928,9 +940,8 @@ def compute_peaks(corpus, methods):
     return corpus
 
 
-def plot_peaks_on_spectrum(title, obj):
+def plot_peaks_on_spectrum(title, freqs, obj):
 
-    freqs = obj['freqs']
     spectrum = obj['spectrum']
     peaks = obj['peaks']
     logSpec = 10*np.log10(spectrum)
@@ -940,8 +951,6 @@ def plot_peaks_on_spectrum(title, obj):
     if len(peaks) == 1:
         axs = [axs]
 
-    peak_colors=['red', 'green', 'blue']
-
     for line, (methodName, methodPeaks) in enumerate(peaks.items()):
 
         locs = methodPeaks['locs']
@@ -950,7 +959,7 @@ def plot_peaks_on_spectrum(title, obj):
         ax = axs[line]
 
         ax.plot(freqs, logSpec)
-        ax.scatter(freqs[locs], peakValues, marker=7, c=peak_colors)
+        ax.scatter(freqs[locs], peakValues, marker=7, c='red')
         ax.set_xscale('log')
         ax.set_title(methodName)
 
@@ -1090,6 +1099,40 @@ def run_find_peaks(args):
                  "wmin": 1,
                  "wmax": 20,
              }
+         ],
+         [
+             "fit5_scipy_prom_w4_p4_l20",
+             find_peaks_scipy,
+             {
+                 "wlen": 20,
+                 "sortBy": "prominence"
+             },
+             baseline_remove_polyfit,
+             {
+                 "polyfitDegree": 5
+             }
+         ],
+         [
+             "fit5_masdlr_w10",
+             find_peaks_masdlr,
+             {
+                 "wlen": 10
+             },
+             baseline_remove_polyfit,
+             {
+                 "polyfitDegree": 5
+             }
+         ],
+         [
+             "fit5_asd_w10",
+             find_peaks_asd,
+             {
+                 "wlen": 10
+             },
+             baseline_remove_polyfit,
+             {
+                 "polyfitDegree": 5
+             }
          ]
     ]
 
@@ -1109,7 +1152,7 @@ def run_plot_peaks(args):
     print("ok")
 
     rec = None
-    for lang in corpus.values():
+    for lang in corpus['langs'].values():
         if args.name in lang:
             rec = lang[args.name]
             break
@@ -1118,8 +1161,8 @@ def run_plot_peaks(args):
         print(f"Error: could not find recording '{args.name}' in corpus spectra")
         exit(-1)
 
-    plot_peaks_on_spectrum('AMa spectrum', rec['AMa'])
-    plot_peaks_on_spectrum('f0M spectrum', rec['f0M'])
+    plot_peaks_on_spectrum('AMa spectrum', corpus['freqs'], rec['AMa'])
+    plot_peaks_on_spectrum('f0M spectrum', corpus['freqs'], rec['f0M'])
     plt.show()
 
 def run_plot_histograms(args):
@@ -1131,7 +1174,10 @@ def run_plot_histograms(args):
 
     # prepare subplots
 
-    firstLang = next(iter(corpus.values()))
+    freqs = corpus['freqs']
+    langs = corpus['langs']
+
+    firstLang = next(iter(langs.values()))
     firstRec = next(iter(firstLang.values()))
     methodCount = len(firstRec['AMa']['peaks'])
 
@@ -1141,11 +1187,9 @@ def run_plot_histograms(args):
 
         # collect peak locations per peak-finding method
         peakMethods = dict()
-        freqs = []
 
         for rec in specList.values():
             AMa = rec['AMa']
-            freqs = AMa['freqs']
             spectrum = AMa['spectrum']
             peaks = AMa['peaks']
 
