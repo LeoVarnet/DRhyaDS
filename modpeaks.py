@@ -1,7 +1,6 @@
 import os
 import glob
 import argparse
-
 import math
 from pyTMST import AMa_spectrum, f0M_spectrum
 import librosa
@@ -12,6 +11,9 @@ from matplotlib import pyplot as plt
 import pickle
 import json
 
+#--------------------------------------------------------------------
+# pyTMST helpers
+#--------------------------------------------------------------------
 
 def avg_AMa_from_signal(sig, sr):
     rms = np.sqrt(np.mean(sig*sig))
@@ -28,13 +30,6 @@ def avg_AMa_from_signal(sig, sr):
 
     return (avgAMa, freqs)
 
-def avg_AMa_from_file(path, maxLen = 30):
-    sig, sr = librosa.load(path, sr=None)
-    maxSamples = sr * maxLen
-    sig = sig[:min(len(sig), maxSamples)]
-
-    return avg_AMa_from_signal(sig, sr)
-
 def f0M_from_signal(sig, sr):
     rms = np.sqrt(np.mean(sig*sig))
     sig /= rms
@@ -49,33 +44,9 @@ def f0M_from_signal(sig, sr):
 
     return (f0Mspec, freqs)
 
-def f0M_from_file(path, maxLen = 30):
-    sig, sr = librosa.load(path, sr = None)
-    maxSamples = sr * maxLen
-    sig = sig[:min(len(sig), maxSamples)]
-
-    return f0M_from_signal(sig, sr)
-
-def plot_corpus_internal(corpus):
-
-    for lang, specList in corpus.items():
-        names, f_spectrums, AMspecs = zip(*specList)
-        f_spectra = f_spectrums[0]
-        avgAMspec = np.mean(AMspecs, axis=0)
-        plt.plot(f_spectra, 20*np.log10(avgAMspec), label=lang)
-
-    plt.xscale('log')
-    plt.legend()
-    plt.show()
-
-def process_single(recording):
-    print(f"processing recording '{recording}'...", end='', flush=True)
-
-    avgAMa, f_spectra = avg_AMa_from_file(recording)
-    print("done")
-
-    return f_spectra, avgAMa
-
+#--------------------------------------------------------------------
+# Compute AMa and f0M spectra for a corpus
+#--------------------------------------------------------------------
 def compute_spectra(corpusDir, sliceDuration = -1, exclude_langs = []):
 
     result = dict()
@@ -544,10 +515,149 @@ def find_peaks_cwt(s, options):
 
     return locs, peaks, peak_scale_indices, scales, cwtData
 
+#----------------------------------------------------------------------------------------------------
+# Find peaks in corpus' spectra using a set of methods
+#----------------------------------------------------------------------------------------------------
 
-#-------------------------------------------------------------------------------------------------------------------------
-# wip debug plotting for cwt method
-#-------------------------------------------------------------------------------------------------------------------------
+def find_peaks_for_spectrum(freqs,
+                            spectrum,
+                            find_peaks,
+                            find_options,
+                            baseline_remove = None,
+                            baseline_options = None,
+                            smooth = None,
+                            smooth_options = None):
+
+    raw = 10*np.log10(spectrum)
+    s = raw
+
+    # smooth
+    if smooth != None:
+        s = smooth(s, smooth_options)
+
+    # baseline removal
+    if baseline_remove != None:
+        s = baseline_remove(s, baseline_options)
+
+    # peak selection
+    locs, peaks, *rest = find_peaks(s, find_options)
+
+    # re-adjust peaks on raw signal
+    peaks = peaks - s[locs] + raw[locs]
+
+    peak_data = {"locs": locs, "peaks": peaks}
+
+    # if len(rest):
+    #     peak_scale_indices, scales, cwtData = rest
+    #     peak_data.update({"cwt_scales": scales, "cwtData": cwtData, "cwt_peak_indices": peak_scale_indices})
+
+    return peak_data
+
+def find_peaks_from_corpus(corpus, methods):
+
+    freqs = corpus["freqs"]
+    langs = corpus["langs"]
+
+    for lang in langs.values():
+        for rec in lang.values():
+            AMa = rec["AMa"]
+            f0M = rec["f0M"]
+
+            # compute AMa peaks
+            AMaPeaks = dict()
+
+            for method in methods:
+                method_name = method[0]
+                args = method[1:]
+
+                peak_data = compute_peaks_for_spectrum(freqs, AMa['spectrum'], *args)
+                AMaPeaks.update({method_name: peak_data})
+
+            AMa['peaks'] = AMaPeaks
+
+            # compute f0M peaks
+            f0MPeaks = dict()
+
+            for method in methods:
+                method_name = method[0]
+                args = method[1:]
+
+                peak_data = compute_peaks_for_spectrum(freqs, f0M['spectrum'], *args)
+                f0MPeaks.update({method_name: peak_data})
+
+            f0M['peaks'] = f0MPeaks
+
+    return corpus
+
+#----------------------------------------------------------------------------------------------------
+# Plotting functions
+#----------------------------------------------------------------------------------------------------
+
+def plot_peaks_on_spectrum(title, freqs, obj):
+
+    spectrum = obj['spectrum']
+    peaks = obj['peaks']
+    logSpec = 10*np.log10(spectrum)
+
+
+    fig, axs = plt.subplots(len(peaks), 1, figsize=(10, 10), layout="constrained")
+    if len(peaks) == 1:
+        axs = [axs]
+
+    for line, (methodName, methodPeaks) in enumerate(peaks.items()):
+
+        locs = methodPeaks['locs']
+        peakValues = methodPeaks['peaks']
+
+        ax = axs[line]
+
+        ax.plot(freqs, logSpec)
+        ax.scatter(freqs[locs], peakValues, marker=7, c='red')
+        ax.set_xscale('log')
+        ax.set_title(methodName)
+
+    fig.suptitle(title);
+
+
+def plot_method_lang_histograms(corpus):
+
+    # plot histograms
+    fig, axs = plt.subplots(len(corpus.keys()), len(methods), figsize=(3 * len(methods), 10), layout="constrained", squeeze=False)
+
+    for col, method in enumerate(methods):
+
+        method_name = method[0]
+        args = method[1:]
+
+        print(f"Computing peaks with method {method_name}...", end='', flush=True)
+
+        for line, (lang, specList) in enumerate(corpus.items()):
+
+            f_spectrum = []
+            AMlocs = []
+            for rec in specList:
+                f_spectrum = rec["f_spectrum"]
+                locs = rec[method_name]["locs"]
+
+                AMlocs.extend(f_spectrum[locs])
+
+            ax = axs[line][col]
+            ax.hist(AMlocs, bins=f_spectrum)
+            ax.set_xscale('log')
+
+        print("done")
+
+    for col, method in enumerate(methods):
+        axs[0][col].set_title(method[0])
+
+    for line, lang in enumerate(corpus.keys()):
+        axs[line][0].set_ylabel(lang)
+
+    plt.show()
+
+#----------------------------------------------------------------------------------------------------
+# wip: debug plotting for cwt method
+#----------------------------------------------------------------------------------------------------
 
 def reconstruct_from_cwt(cwtData, scales):
 
@@ -637,205 +747,9 @@ def reconstruct_from_cwt(cwtData, scales):
 
 #     ax.set_xscale('log')
 
-#-------------------------------------------------------------------------------------------------------------------------
-# Main program
-#-------------------------------------------------------------------------------------------------------------------------
-
-# Methods / parameters under test
-
-methods_scipy = [
-    [
-        "fit5_scipy_height_w4_p4_l20",
-        find_peaks_scipy,
-        {
-            "wlen": 20,
-            "sortBy": "height"
-        },
-        baseline_remove_polyfit,
-        {
-            "polyfitDegree": 5
-        }
-    ],
-
-    #NOTE: different smoothing functions
-    [
-        "mmin_scipy_w4_p4_l20",
-        find_peaks_scipy,
-        {
-            "width": 4,
-            "prominence": 4,
-            "wlen": 20
-        },
-        baseline_remove_monotone_minimum
-    ],
-    [
-        "smooth_scipy_w4_p4_l20",
-        find_peaks_scipy,
-        {
-            "width": 4,
-            "prominence": 4,
-            "wlen": 20
-        },
-        baseline_remove_smoothed,
-        {
-            "wlen": 20
-        }
-    ],
-    [
-        "slmin_scipy_w4_p4_l20",
-        find_peaks_scipy,
-        {
-            "width": 4,
-            "prominence": 4,
-            "wlen": 20
-        },
-        baseline_remove_smoothed_local_minima,
-        {
-            "wlen": 20
-        }
-    ],
-    [
-        "fit5_scipy_width_w4_p4_l20",
-        find_peaks_scipy,
-        {
-            "wlen": 20,
-            "sortBy": "width"
-        },
-        baseline_remove_polyfit,
-        {
-            "polyfitDegree": 5
-        }
-    ],
-]
-
-methods_exp = [
-    # NOTE: these don't work very well at all...
-    [
-        "fit5_entropy_w10",
-        find_peaks_entropy,
-        {
-            "wlen": 10
-        },
-        baseline_remove_polyfit,
-        {
-            "polyfitDegree": 5
-        }
-    ],
-    [
-        "fit5_std_w20",
-        find_peaks_stddev,
-        {
-            "wlen": 20
-        },
-        baseline_remove_polyfit,
-        {
-            "polyfitDegree": 5
-        }
-    ],
-    [
-        "fit5_ivw_w21",
-        find_peaks_iwv,
-        {
-            "wlen": 21
-        },
-        baseline_remove_polyfit,
-        {
-            "polyfitDegree": 5
-        }
-    ]
-]
-
-methods_palishkar = [
-    # Palishkar, 2009
-    [
-        "fit5_scipy_prom_w4_p4_l20",
-        find_peaks_scipy,
-        {
-            "wlen": 20,
-            "sortBy": "prominence"
-        },
-        baseline_remove_polyfit,
-        {
-            "polyfitDegree": 5
-        }
-    ],
-    [
-        "fit5_masdlr_w10",
-        find_peaks_masdlr,
-        {
-            "wlen": 10
-        },
-        baseline_remove_polyfit,
-        {
-            "polyfitDegree": 5
-        }
-    ],
-    [
-        "fit5_asd_w10",
-        find_peaks_asd,
-        {
-            "wlen": 10
-        },
-        baseline_remove_polyfit,
-        {
-            "polyfitDegree": 5
-        }
-    ],
-    [
-        "fit5_asd_w10",
-        find_peaks_asd,
-        {
-            "wlen": 10
-        },
-        baseline_remove_polyfit,
-        {
-            "polyfitDegree": 5
-        }
-    ],
-]
-
-methods_cwt = [
-    [
-        "cwt_s0.1-20_dj0.1",
-        find_peaks_cwt,
-        {
-            "wmin": 1,
-            "wmax": 20,
-        }
-    ],
-    [
-        "cwt_s0.1-20_dj0.1_centroid",
-        find_peaks_cwt,
-        {
-            "wmin": 1,
-            "wmax": 20,
-            "peak_estimate": "centroid",
-        }
-    ],
-
-]
-
-def plot_single_spectrum_peaks_for_all_methods(title, specFreqs, AMspec, methods):
-    """
-        Plot the peaks selected by each method on a single spectrum
-    """
-
-    fig, axs = plt.subplots(len(methods), 1, figsize=(10, 10), layout="constrained")
-    if len(methods) == 1:
-        axs = [axs]
-
-    for line, method in enumerate(methods):
-        name = method[0]
-        args = method[1:]
-
-        print(f"computing peaks with method {name}...", end="", flush=True)
-        plot_peaks_on_spectra(axs[line], [specFreqs], [AMspec], *args)
-        axs[line].set_title(name)
-
-        print("done")
-
-    fig.suptitle(title);
-    plt.show()
+#----------------------------------------------------------------------------------------------------
+# wip: sanity check plot
+#----------------------------------------------------------------------------------------------------
 
 def plot_sanity_check_modnoise():
     sr = 8000
@@ -869,176 +783,10 @@ def plot_sanity_check_modnoise():
 
     plt.show();
 
-def compute_peaks_for_spectrum(freqs,
-                               spectrum,
-                               find_peaks,
-                               find_options,
-                               baseline_remove = None,
-                               baseline_options = None,
-                               smooth = None,
-                               smooth_options = None):
 
-    raw = 10*np.log10(spectrum)
-    s = raw
-
-    # smooth
-    if smooth != None:
-        s = smooth(s, smooth_options)
-
-    # baseline removal
-    if baseline_remove != None:
-        s = baseline_remove(s, baseline_options)
-
-    # peak selection
-    locs, peaks, *rest = find_peaks(s, find_options)
-
-    # re-adjust peaks on raw signal
-    peaks = peaks - s[locs] + raw[locs]
-
-    peak_data = {"locs": locs, "peaks": peaks}
-
-    # if len(rest):
-    #     peak_scale_indices, scales, cwtData = rest
-    #     peak_data.update({"cwt_scales": scales, "cwtData": cwtData, "cwt_peak_indices": peak_scale_indices})
-
-    return peak_data
-
-def compute_peaks(corpus, methods):
-
-    freqs = corpus["freqs"]
-    langs = corpus["langs"]
-
-    for lang in langs.values():
-        for rec in lang.values():
-            AMa = rec["AMa"]
-            f0M = rec["f0M"]
-
-            # compute AMa peaks
-            AMaPeaks = dict()
-
-            for method in methods:
-                method_name = method[0]
-                args = method[1:]
-
-                peak_data = compute_peaks_for_spectrum(freqs, AMa['spectrum'], *args)
-                AMaPeaks.update({method_name: peak_data})
-
-            AMa['peaks'] = AMaPeaks
-
-            # compute f0M peaks
-            f0MPeaks = dict()
-
-            for method in methods:
-                method_name = method[0]
-                args = method[1:]
-
-                peak_data = compute_peaks_for_spectrum(freqs, f0M['spectrum'], *args)
-                f0MPeaks.update({method_name: peak_data})
-
-            f0M['peaks'] = f0MPeaks
-
-    return corpus
-
-
-def plot_peaks_on_spectrum(title, freqs, obj):
-
-    spectrum = obj['spectrum']
-    peaks = obj['peaks']
-    logSpec = 10*np.log10(spectrum)
-
-
-    fig, axs = plt.subplots(len(peaks), 1, figsize=(10, 10), layout="constrained")
-    if len(peaks) == 1:
-        axs = [axs]
-
-    for line, (methodName, methodPeaks) in enumerate(peaks.items()):
-
-        locs = methodPeaks['locs']
-        peakValues = methodPeaks['peaks']
-
-        ax = axs[line]
-
-        ax.plot(freqs, logSpec)
-        ax.scatter(freqs[locs], peakValues, marker=7, c='red')
-        ax.set_xscale('log')
-        ax.set_title(methodName)
-
-    fig.suptitle(title);
-
-
-def plot_method_lang_histograms(corpus):
-
-    # plot histograms
-    fig, axs = plt.subplots(len(corpus.keys()), len(methods), figsize=(3 * len(methods), 10), layout="constrained", squeeze=False)
-
-    for col, method in enumerate(methods):
-
-        method_name = method[0]
-        args = method[1:]
-
-        print(f"Computing peaks with method {method_name}...", end='', flush=True)
-
-        for line, (lang, specList) in enumerate(corpus.items()):
-
-            f_spectrum = []
-            AMlocs = []
-            for rec in specList:
-                f_spectrum = rec["f_spectrum"]
-                locs = rec[method_name]["locs"]
-
-                AMlocs.extend(f_spectrum[locs])
-
-            ax = axs[line][col]
-            ax.hist(AMlocs, bins=f_spectrum)
-            ax.set_xscale('log')
-
-        print("done")
-
-    for col, method in enumerate(methods):
-        axs[0][col].set_title(method[0])
-
-    for line, lang in enumerate(corpus.keys()):
-        axs[line][0].set_ylabel(lang)
-
-    plt.show()
-
-
-def plot_peaks_histogram(ax,
-                         f_spectrums,
-                         AMspecs,
-                         find_peaks,
-                         find_options,
-                         baseline_remove = None,
-                         baseline_options = None,
-                         smooth = None,
-                         smooth_options = None):
-    """
-        Plot peak histogram for a set of spectrums (e.g. all spectrum for a given language),
-        using find_peaks method with options
-    """
-    AMlocs = []
-
-    for f_spectra, AMspec in zip(f_spectrums, AMspecs):
-
-        logAMspec = 10*np.log10(AMspec)
-        s = logAMspec
-
-        # smooth
-        if smooth != None:
-            s = smooth(s, smooth_options)
-
-        # baseline removal
-        if baseline_remove != None:
-            s = baseline_remove(s, baseline_options)
-
-        # peak selection
-        locs, peaks, *rest = find_peaks(s, find_options)
-
-        AMlocs.extend(f_spectra[locs])
-
-    ax.hist(AMlocs, bins=f_spectra)
-
-
+#----------------------------------------------------------------------------------------------------
+# JSON-Numpy Encoder / Decoders
+#----------------------------------------------------------------------------------------------------
 
 class NumpyEncoder(json.JSONEncoder):
     """ Special json encoder for numpy types """
@@ -1067,6 +815,183 @@ class NumpyDecoder(json.JSONDecoder):
 
         return dict(res)
 
+#-------------------------------------------------------------------------------------------------------------------------
+# Main program
+#-------------------------------------------------------------------------------------------------------------------------
+
+# Methods / parameters under test
+# methods_scipy = [
+#     [
+#         "fit5_scipy_height_w4_p4_l20",
+#         find_peaks_scipy,
+#         {
+#             "wlen": 20,
+#             "sortBy": "height"
+#         },
+#         baseline_remove_polyfit,
+#         {
+#             "polyfitDegree": 5
+#         }
+#     ],
+
+#     #NOTE: different smoothing functions
+#     [
+#         "mmin_scipy_w4_p4_l20",
+#         find_peaks_scipy,
+#         {
+#             "width": 4,
+#             "prominence": 4,
+#             "wlen": 20
+#         },
+#         baseline_remove_monotone_minimum
+#     ],
+#     [
+#         "smooth_scipy_w4_p4_l20",
+#         find_peaks_scipy,
+#         {
+#             "width": 4,
+#             "prominence": 4,
+#             "wlen": 20
+#         },
+#         baseline_remove_smoothed,
+#         {
+#             "wlen": 20
+#         }
+#     ],
+#     [
+#         "slmin_scipy_w4_p4_l20",
+#         find_peaks_scipy,
+#         {
+#             "width": 4,
+#             "prominence": 4,
+#             "wlen": 20
+#         },
+#         baseline_remove_smoothed_local_minima,
+#         {
+#             "wlen": 20
+#         }
+#     ],
+#     [
+#         "fit5_scipy_width_w4_p4_l20",
+#         find_peaks_scipy,
+#         {
+#             "wlen": 20,
+#             "sortBy": "width"
+#         },
+#         baseline_remove_polyfit,
+#         {
+#             "polyfitDegree": 5
+#         }
+#     ],
+# ]
+
+# methods_exp = [
+#     # NOTE: these don't work very well at all...
+#     [
+#         "fit5_entropy_w10",
+#         find_peaks_entropy,
+#         {
+#             "wlen": 10
+#         },
+#         baseline_remove_polyfit,
+#         {
+#             "polyfitDegree": 5
+#         }
+#     ],
+#     [
+#         "fit5_std_w20",
+#         find_peaks_stddev,
+#         {
+#             "wlen": 20
+#         },
+#         baseline_remove_polyfit,
+#         {
+#             "polyfitDegree": 5
+#         }
+#     ],
+#     [
+#         "fit5_ivw_w21",
+#         find_peaks_iwv,
+#         {
+#             "wlen": 21
+#         },
+#         baseline_remove_polyfit,
+#         {
+#             "polyfitDegree": 5
+#         }
+#     ]
+# ]
+
+# methods_palishkar = [
+#     # Palishkar, 2009
+#     [
+#         "fit5_scipy_prom_w4_p4_l20",
+#         find_peaks_scipy,
+#         {
+#             "wlen": 20,
+#             "sortBy": "prominence"
+#         },
+#         baseline_remove_polyfit,
+#         {
+#             "polyfitDegree": 5
+#         }
+#     ],
+#     [
+#         "fit5_masdlr_w10",
+#         find_peaks_masdlr,
+#         {
+#             "wlen": 10
+#         },
+#         baseline_remove_polyfit,
+#         {
+#             "polyfitDegree": 5
+#         }
+#     ],
+#     [
+#         "fit5_asd_w10",
+#         find_peaks_asd,
+#         {
+#             "wlen": 10
+#         },
+#         baseline_remove_polyfit,
+#         {
+#             "polyfitDegree": 5
+#         }
+#     ],
+#     [
+#         "fit5_asd_w10",
+#         find_peaks_asd,
+#         {
+#             "wlen": 10
+#         },
+#         baseline_remove_polyfit,
+#         {
+#             "polyfitDegree": 5
+#         }
+#     ],
+# ]
+
+# methods_cwt = [
+#     [
+#         "cwt_s0.1-20_dj0.1",
+#         find_peaks_cwt,
+#         {
+#             "wmin": 1,
+#             "wmax": 20,
+#         }
+#     ],
+#     [
+#         "cwt_s0.1-20_dj0.1_centroid",
+#         find_peaks_cwt,
+#         {
+#             "wmin": 1,
+#             "wmax": 20,
+#             "peak_estimate": "centroid",
+#         }
+#     ],
+
+# ]
+
 def run_compute_spectra(args):
     if os.path.isfile(args.input):
         # input is a single audio file
@@ -1074,7 +999,7 @@ def run_compute_spectra(args):
     elif os.path.isdir(args.input):
         # input is a corpus directory
         print("Preprocessing corpus...")
-        corpus = compute_spectra(args.input)
+        corpus = compute_spectra(args.input, sliceDuration=10)
         print("ok")
         print(f"Writing spectra to {args.out} ...", end='', flush=True)
 
@@ -1278,8 +1203,6 @@ def run_debug_plot_cwt(args):
    #          print("ok")
 
    #      plot_method_lang_histograms(corpus)
-
-
 
 
 if __name__ == "__main__":
