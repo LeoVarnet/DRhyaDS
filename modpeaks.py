@@ -47,6 +47,40 @@ def f0M_from_signal(sig, sr):
 #--------------------------------------------------------------------
 # Compute AMa and f0M spectra for a corpus
 #--------------------------------------------------------------------
+
+import concurrent
+
+def compute_spectra_from_slice(recording, sig, sr, i, sliceLen, sliceDuration, numSlices):
+
+    name = f"{recording}_{i}" if sliceDuration > 0 else recording
+
+    # slicing and windowing
+    sigSlice = sig[i * sliceLen : min(len(sig), (i+1)*sliceLen)]
+
+    if sliceDuration > 0:
+        np.multiply(sigSlice,scipy.signal.windows.hann(len(sigSlice)))
+
+    # compute spectra.
+    #NOTE(martin): freqs is always the same (it's the freqs of the gamma-tone filters)
+    avgAMa, freqs = avg_AMa_from_signal(sigSlice, sr)
+    f0M, _ = f0M_from_signal(sigSlice, sr)
+
+    # append item to result
+    spec = {
+        name : {
+            "AMa": {
+                "spectrum": avgAMa,
+            },
+            "f0M": {
+                "spectrum": f0M
+            },
+        }
+    }
+
+    print(f"processed '{recording} (slice {i+1}/{numSlices})'", flush=True)
+
+    return spec, freqs
+
 def compute_spectra(corpusDir, sliceDuration = -1, exclude_langs = []):
 
     result = dict()
@@ -63,44 +97,24 @@ def compute_spectra(corpusDir, sliceDuration = -1, exclude_langs = []):
 
         specDict = dict()
 
+        executor = concurrent.futures.ThreadPoolExecutor()
+        futures = []
         for recording in files:
-
             sig, sr = librosa.load(path + '/' + recording, sr=None)
 
             sliceLen = min(len(sig), sr * sliceDuration) if sliceDuration > 0 else len(sig)
             numSlices = int(math.ceil(len(sig) / sliceLen))
 
             for i in range(numSlices):
-                print(f"[{index}/{count}] processing recording '{recording} (slice {i+1}/{numSlices})'...", end='', flush=True)
-
-                name = f"{recording}_{i}" if sliceDuration > 0 else recording
-
-                # slicing and windowing
-                sigSlice = sig[i * sliceLen : min(len(sig), (i+1)*sliceLen)]
-
-                if sliceDuration > 0:
-                    np.multiply(sigSlice,scipy.signal.windows.hann(len(sigSlice)))
-
-                # compute spectra.
-                #NOTE(martin): freqs is always the same (it's the freqs of the gamma-tone filters)
-                avgAMa, freqs = avg_AMa_from_signal(sigSlice, sr)
-                f0M, _ = f0M_from_signal(sigSlice, sr)
-
-                # append item to result
-                specDict.update({
-                    name : {
-                        "AMa": {
-                            "spectrum": avgAMa,
-                        },
-                        "f0M": {
-                            "spectrum": f0M
-                        },
-                    }
-                })
-
-                print("done")
+                f = executor.submit(compute_spectra_from_slice, recording, sig, sr, i, sliceLen, sliceDuration, numSlices)
+                futures.append(f)
 
             index += 1
+
+        done, not_done = concurrent.futures.wait(futures)
+        for f in done:
+            spec, freqs = f.result()
+            specDict.update(spec)
 
         result[lang] = specDict
 
@@ -570,7 +584,7 @@ def find_peaks_from_corpus(corpus, methods):
                 method_name = method[0]
                 args = method[1:]
 
-                peak_data = compute_peaks_for_spectrum(freqs, AMa['spectrum'], *args)
+                peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], *args)
                 AMaPeaks.update({method_name: peak_data})
 
             AMa['peaks'] = AMaPeaks
@@ -582,7 +596,7 @@ def find_peaks_from_corpus(corpus, methods):
                 method_name = method[0]
                 args = method[1:]
 
-                peak_data = compute_peaks_for_spectrum(freqs, f0M['spectrum'], *args)
+                peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], *args)
                 f0MPeaks.update({method_name: peak_data})
 
             f0M['peaks'] = f0MPeaks
@@ -1061,7 +1075,7 @@ def run_find_peaks(args):
          ]
     ]
 
-    corpusWithPeaks = compute_peaks(corpus, methods)
+    corpusWithPeaks = find_peaks_from_corpus(corpus, methods)
 
     print(f"Writing results to {args.out} ...", end='', flush=True)
     with open(args.out, 'w') as f:
