@@ -10,7 +10,8 @@ import scipy
 from matplotlib import pyplot as plt
 import pickle
 import json
-
+import time
+import concurrent
 #--------------------------------------------------------------------
 # pyTMST helpers
 #--------------------------------------------------------------------
@@ -34,13 +35,18 @@ def f0M_from_signal(sig, sr):
     rms = np.sqrt(np.mean(sig*sig))
     sig /= rms
 
-    f0Mspec, freqs, step = f0M_spectrum(sig, sr)
+    try:
+        f0Mspec, freqs, _ = f0M_spectrum(sig, sr)
 
-    nonzero = np.nonzero(freqs > 100)
-    if len(nonzero[0]) != 0:
-        cutoff = np.nonzero(freqs > 100)[0][0]
-        freqs = freqs[:cutoff]
-        f0Mspec = f0Mspec[:cutoff]
+        nonzero = np.nonzero(freqs > 100)
+        if len(nonzero[0]) != 0:
+            cutoff = np.nonzero(freqs > 100)[0][0]
+            freqs = freqs[:cutoff]
+            f0Mspec = f0Mspec[:cutoff]
+
+    except IndexError:
+        f0Mspec = []
+        freqs = []
 
     return (f0Mspec, freqs)
 
@@ -48,22 +54,24 @@ def f0M_from_signal(sig, sr):
 # Compute AMa and f0M spectra for a corpus
 #--------------------------------------------------------------------
 
-import concurrent
+def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration):
 
-def compute_spectra_from_slice(recording, sig, sr, i, sliceLen, sliceDuration, numSlices):
+    name = f"{recording}_{sliceIndex}" if duration > 0 else recording
 
-    name = f"{recording}_{i}" if sliceDuration > 0 else recording
+    sig, sr = librosa.load(path + '/' + recording,
+                           sr=None,
+                           offset = offset,
+                           duration = duration if duration > 0 else None)
 
-    # slicing and windowing
-    sigSlice = sig[i * sliceLen : min(len(sig), (i+1)*sliceLen)]
-
-    if sliceDuration > 0:
-        np.multiply(sigSlice,scipy.signal.windows.hann(len(sigSlice)))
+    # windowing
+    if duration > 0:
+        sig = np.multiply(sig,scipy.signal.windows.hann(len(sig)))
 
     # compute spectra.
     #NOTE(martin): freqs is always the same (it's the freqs of the gamma-tone filters)
-    avgAMa, freqs = avg_AMa_from_signal(sigSlice, sr)
-    f0M, _ = f0M_from_signal(sigSlice, sr)
+    avgAMa, freqs = avg_AMa_from_signal(sig, sr)
+
+    f0M, _ = f0M_from_signal(sig, sr)
 
     # append item to result
     spec = {
@@ -77,11 +85,21 @@ def compute_spectra_from_slice(recording, sig, sr, i, sliceLen, sliceDuration, n
         }
     }
 
-    print(f"processed '{recording} (slice {i+1}/{numSlices})'", flush=True)
+    return name, spec, freqs
 
-    return spec, freqs
+def seconds_to_dhms(seconds):
+    seconds = int(seconds)
+    minutes = int(seconds / 60)
+    seconds -= minutes * 60
+    hours = int(minutes / 60)
+    minutes -= hours * 60
+    days = int(hours / 24)
+    hours -= days * 24
 
-def compute_spectra(corpusDir, sliceDuration = -1, exclude_langs = []):
+    return days, hours, minutes, seconds
+
+
+def compute_spectra(corpusDir, sliceDuration = None, exclude_langs = []):
 
     result = dict()
     freqs = []
@@ -90,31 +108,45 @@ def compute_spectra(corpusDir, sliceDuration = -1, exclude_langs = []):
     index = 1
 
     for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False and x not in exclude_langs]:
-        print(f"processing lang {lang}:")
+        print(f"Processing lang {lang}...", end = '', flush=True)
 
         path = corpusDir + '/' + lang
         files = glob.glob("*.wav", root_dir=path)
 
-        specDict = dict()
-
-        executor = concurrent.futures.ThreadPoolExecutor()
+        # make slices and submit them for processing
+        sliceCount = 0
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=8)
         futures = []
-        for recording in files:
-            sig, sr = librosa.load(path + '/' + recording, sr=None)
 
-            sliceLen = min(len(sig), sr * sliceDuration) if sliceDuration > 0 else len(sig)
-            numSlices = int(math.ceil(len(sig) / sliceLen))
+        for recording in files:
+            duration = librosa.get_duration(path = path + '/' + recording)
+
+            numSlices = int(math.ceil(duration / sliceDuration)) if sliceDuration != None else 1
+            sliceCount += numSlices
 
             for i in range(numSlices):
-                f = executor.submit(compute_spectra_from_slice, recording, sig, sr, i, sliceLen, sliceDuration, numSlices)
+                offset = i*sliceDuration if sliceDuration != None else 0
+                f = executor.submit(compute_spectra_from_slice, path, recording, i, offset, sliceDuration)
                 futures.append(f)
 
             index += 1
 
-        done, not_done = concurrent.futures.wait(futures)
-        for f in done:
-            spec, freqs = f.result()
+        print(f"submitted {sliceCount} slices");
+
+        # collect results in specDict
+        resultIt = concurrent.futures.as_completed(futures)
+        specDict = dict()
+
+        startTime = time.time()
+
+        for index, f in enumerate(resultIt):
+            name, spec, freqs = f.result()
             specDict.update(spec)
+
+            estSpeed = (time.time() - startTime)/(index+1)
+            days, hours, minutes, seconds = seconds_to_dhms((sliceCount - index - 1) / estSpeed)
+
+            print(f"[{index+1}/{sliceCount}] processed '{name}' (ETC={days}d{hours}h{minutes}m{seconds}s)")
 
         result[lang] = specDict
 
@@ -590,16 +622,17 @@ def find_peaks_from_corpus(corpus, methods):
             AMa['peaks'] = AMaPeaks
 
             # compute f0M peaks
-            f0MPeaks = dict()
+            if len(f0M):
+                f0MPeaks = dict()
 
-            for method in methods:
-                method_name = method[0]
-                args = method[1:]
+                for method in methods:
+                    method_name = method[0]
+                    args = method[1:]
 
-                peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], *args)
-                f0MPeaks.update({method_name: peak_data})
+                    peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], *args)
+                    f0MPeaks.update({method_name: peak_data})
 
-            f0M['peaks'] = f0MPeaks
+                f0M['peaks'] = f0MPeaks
 
     return corpus
 
@@ -631,43 +664,6 @@ def plot_peaks_on_spectrum(title, freqs, obj):
         ax.set_title(methodName)
 
     fig.suptitle(title);
-
-
-def plot_method_lang_histograms(corpus):
-
-    # plot histograms
-    fig, axs = plt.subplots(len(corpus.keys()), len(methods), figsize=(3 * len(methods), 10), layout="constrained", squeeze=False)
-
-    for col, method in enumerate(methods):
-
-        method_name = method[0]
-        args = method[1:]
-
-        print(f"Computing peaks with method {method_name}...", end='', flush=True)
-
-        for line, (lang, specList) in enumerate(corpus.items()):
-
-            f_spectrum = []
-            AMlocs = []
-            for rec in specList:
-                f_spectrum = rec["f_spectrum"]
-                locs = rec[method_name]["locs"]
-
-                AMlocs.extend(f_spectrum[locs])
-
-            ax = axs[line][col]
-            ax.hist(AMlocs, bins=f_spectrum)
-            ax.set_xscale('log')
-
-        print("done")
-
-    for col, method in enumerate(methods):
-        axs[0][col].set_title(method[0])
-
-    for line, lang in enumerate(corpus.keys()):
-        axs[line][0].set_ylabel(lang)
-
-    plt.show()
 
 #----------------------------------------------------------------------------------------------------
 # wip: debug plotting for cwt method
@@ -1013,7 +1009,7 @@ def run_compute_spectra(args):
     elif os.path.isdir(args.input):
         # input is a corpus directory
         print("Preprocessing corpus...")
-        corpus = compute_spectra(args.input, sliceDuration=10)
+        corpus = compute_spectra(args.input, sliceDuration=2)
         print("ok")
         print(f"Writing spectra to {args.out} ...", end='', flush=True)
 
@@ -1101,7 +1097,12 @@ def run_plot_peaks(args):
         exit(-1)
 
     plot_peaks_on_spectrum('AMa spectrum', corpus['freqs'], rec['AMa'])
-    plot_peaks_on_spectrum('f0M spectrum', corpus['freqs'], rec['f0M'])
+
+    if len(rec['f0M']):
+        plot_peaks_on_spectrum('f0M spectrum', corpus['freqs'], rec['f0M'])
+    else:
+        print(f"Warning: no f0M spectrum found for {args.name}")
+
     plt.show()
 
 def run_plot_histograms(args):
@@ -1153,70 +1154,6 @@ def run_plot_histograms(args):
 
 def run_debug_plot_cwt(args):
     pass
-
-
-   #  if args.single:
-   #      ext = os.path.splitext(args.input)[1]
-
-   #      if ext == ".wav":
-   #          name = os.path.basename(args.input)
-   #          freqs, AMspec = process_single(args.input)
-
-   #          if args.out:
-
-   #              print(f"Caching results to {args.out} ...", end='', flush=True)
-   #              with open(args.out, 'wb') as f:
-   #                  pickle.dump((name, freqs, AMspec), f)
-   #              print("ok")
-   #          else:
-   #              print("note: you can pass --out argument to store pre-processed recording to a file.")
-   #      else:
-   #          print("Loading AM spectrum...", end='', flush=True)
-   #          with open(args.input, "rb") as f:
-   #              name, freqs, AMspec = pickle.load(f)
-   #          print("ok")
-
-   #      plot_single_spectrum_peaks_for_all_methods(name, freqs, AMspec, methods)
-
-   #  else:
-   #      if os.path.isdir(args.input):
-   #          print("Preprocessing corpus...")
-   #          corpus = process_corpus(args.input, args.slice, exclude_langs = ["Marathi", "Turkish", "Zulu", "Basque"])
-   #          print("ok")
-
-   #          if args.cache_spectra:
-   #              print(f"Caching spectra to {args.cache_spectra} ...", end='', flush=True)
-
-   #              with open(args.cache_spectra, 'wb') as f:
-   #                  pickle.dump(corpus, f)
-   #              print("ok")
-   #          else:
-   #              print("note: you can pass --cache-spectra argument to store pre-processed corpus to a file.")
-
-   #      elif os.path.exists(args.input):
-   #          print("Loading corpus AM spectra...", end='', flush=True)
-   #          with open(args.input, "rb") as f:
-   #              corpus = pickle.load(f)
-   #          print("ok")
-   #      else:
-   #          print(f"Error: couldn't find corpus {args.input}")
-   #          exit(-1)
-
-   #      corpus = compute_peaks(corpus, methods)
-
-   #      if args.out:
-   #          print(f"Writing results to {args.out} ...", end='', flush=True)
-
-   #          if args.json:
-   #              with open(args.out, 'w') as f:
-   #                  json.dump(corpus, f, cls=NumpyEncoder)
-   #          else:
-   #              with open(args.out, 'wb') as f:
-   #                 pickle.dump(corpus, f)
-
-   #          print("ok")
-
-   #      plot_method_lang_histograms(corpus)
 
 
 if __name__ == "__main__":
