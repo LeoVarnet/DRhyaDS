@@ -143,7 +143,7 @@ def compute_spectra(corpusDir, sliceDuration = None, exclude_langs = []):
             name, spec, freqs = f.result()
             specDict.update(spec)
 
-            estSpeed = (time.time() - startTime)/(index+1)
+            estSpeed = (index+1)/(time.time() - startTime)
             days, hours, minutes, seconds = seconds_to_dhms((sliceCount - index - 1) / estSpeed)
 
             print(f"[{index+1}/{sliceCount}] processed '{name}' (ETC={days}d{hours}h{minutes}m{seconds}s)")
