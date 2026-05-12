@@ -8,7 +8,6 @@ import numpy as np
 from numpy import polynomial as polynomial
 import scipy
 from matplotlib import pyplot as plt
-import pickle
 import json
 import time
 import concurrent
@@ -17,12 +16,10 @@ import concurrent
 #--------------------------------------------------------------------
 
 def avg_AMa_from_signal(sig, sr):
-    rms = np.sqrt(np.mean(sig*sig))
-    sig /= rms
-
     AMspec, fc, freqs, step = AMa_spectrum(sig, sr)
     avgAMa = np.mean(AMspec, 1)
 
+    # We're only interested in the lower part of the spectrum, so trim all freq bins > 100Hz
     nonzero = np.nonzero(freqs > 100)
     if len(nonzero[0]) != 0:
         cutoff = np.nonzero(freqs > 100)[0][0]
@@ -32,12 +29,11 @@ def avg_AMa_from_signal(sig, sr):
     return (avgAMa, freqs)
 
 def f0M_from_signal(sig, sr):
-    rms = np.sqrt(np.mean(sig*sig))
-    sig /= rms
 
     try:
         f0Mspec, freqs, _ = f0M_spectrum(sig, sr)
 
+        # We're only interested in the lower part of the spectrum, so trim all freq bins > 100Hz
         nonzero = np.nonzero(freqs > 100)
         if len(nonzero[0]) != 0:
             cutoff = np.nonzero(freqs > 100)[0][0]
@@ -68,24 +64,32 @@ def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration):
         sig = np.multiply(sig,scipy.signal.windows.hann(len(sig)))
 
     # compute spectra.
-    #NOTE(martin): freqs is always the same (it's the freqs of the gamma-tone filters)
-    avgAMa, freqs = avg_AMa_from_signal(sig, sr)
+    rms = np.sqrt(np.mean(sig*sig))
+    if rms == 0:
+        # ignore zero slices
+        return name, None, None
+    else:
+        sig /= rms
 
-    f0M, _ = f0M_from_signal(sig, sr)
+        avgAMa, freqs = avg_AMa_from_signal(sig, sr)
+        f0M, _ = f0M_from_signal(sig, sr)
 
-    # append item to result
-    spec = {
-        name : {
-            "AMa": {
-                "spectrum": avgAMa,
-            },
-            "f0M": {
+        # append item to result
+        spectra = dict()
+        if len(avgAMa):
+            spectra['AMa'] = {
+                "spectrum": avgAMa
+            }
+        if len(f0M):
+            spectra['f0M'] = {
                 "spectrum": f0M
-            },
-        }
-    }
+            }
 
-    return name, spec, freqs
+        entry = {
+            name : spectra
+        }
+
+        return name, entry, freqs
 
 def seconds_to_dhms(seconds):
     seconds = int(seconds)
@@ -140,8 +144,13 @@ def compute_spectra(corpusDir, sliceDuration = None, exclude_langs = []):
         startTime = time.time()
 
         for index, f in enumerate(resultIt):
-            name, spec, freqs = f.result()
-            specDict.update(spec)
+            name, entry, freqs = f.result()
+
+            if entry != None:
+                specDict.update(entry)
+                globalFreqs = freqs #NOTE(martin): freqs is always the same if defined
+            else:
+                print(f"Warning: {name} ignored because it only has null samples")
 
             estSpeed = (index+1)/(time.time() - startTime)
             days, hours, minutes, seconds = seconds_to_dhms((sliceCount - index - 1) / estSpeed)
@@ -151,7 +160,7 @@ def compute_spectra(corpusDir, sliceDuration = None, exclude_langs = []):
         result[lang] = specDict
 
     result = {
-        "freqs": freqs,
+        "freqs": globalFreqs,
         "langs": result,
     }
 
@@ -606,23 +615,23 @@ def find_peaks_from_corpus(corpus, methods):
 
     for lang in langs.values():
         for rec in lang.values():
-            AMa = rec["AMa"]
-            f0M = rec["f0M"]
-
             # compute AMa peaks
-            AMaPeaks = dict()
+            if 'AMa' in rec:
+                AMa = rec['AMa']
+                AMaPeaks = dict()
 
-            for method in methods:
-                method_name = method[0]
-                args = method[1:]
+                for method in methods:
+                    method_name = method[0]
+                    args = method[1:]
 
-                peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], *args)
-                AMaPeaks.update({method_name: peak_data})
+                    peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], *args)
+                    AMaPeaks.update({method_name: peak_data})
 
-            AMa['peaks'] = AMaPeaks
+                AMa['peaks'] = AMaPeaks
 
             # compute f0M peaks
-            if len(f0M):
+            if 'f0M' in rec:
+                f0M = rec["f0M"]
                 f0MPeaks = dict()
 
                 for method in methods:
@@ -633,7 +642,6 @@ def find_peaks_from_corpus(corpus, methods):
                     f0MPeaks.update({method_name: peak_data})
 
                 f0M['peaks'] = f0MPeaks
-
     return corpus
 
 #----------------------------------------------------------------------------------------------------
@@ -818,7 +826,7 @@ class NumpyDecoder(json.JSONDecoder):
     def object_pairs_hook(self, tuples):
         res = []
         for k, v in tuples:
-            if isinstance(v, list) and isinstance(v[0], (int, float)):
+            if isinstance(v, list) and len(v) > 0 and isinstance(v[0], (int, float)):
                 res.append((k, np.asarray(v)))
             else:
                 res.append((k, v))
@@ -1009,12 +1017,12 @@ def run_compute_spectra(args):
     elif os.path.isdir(args.input):
         # input is a corpus directory
         print("Preprocessing corpus...")
-        corpus = compute_spectra(args.input, sliceDuration=2)
+        corpus = compute_spectra(args.input, sliceDuration=4)
         print("ok")
         print(f"Writing spectra to {args.out} ...", end='', flush=True)
 
-        with open(args.out, 'wb') as f:
-            pickle.dump(corpus, f)
+        with open(args.out, 'w') as f:
+            json.dump(corpus, f, cls=NumpyEncoder)
         print("ok")
     else:
         print(f"Error: couldn't find corpus {args.input}")
@@ -1023,7 +1031,7 @@ def run_compute_spectra(args):
 def run_find_peaks(args):
     print("Loading corpus spectra...", end='', flush=True)
     with open(args.spectra, 'rb') as f:
-        corpus = pickle.load(f)
+        corpus = json.load(f, cls=NumpyDecoder)
     print("ok")
 
     methods = [
@@ -1096,7 +1104,10 @@ def run_plot_peaks(args):
         print(f"Error: could not find recording '{args.name}' in corpus spectra")
         exit(-1)
 
-    plot_peaks_on_spectrum('AMa spectrum', corpus['freqs'], rec['AMa'])
+    if len(rec['AMa']):
+        plot_peaks_on_spectrum('AMa spectrum', corpus['freqs'], rec['AMa'])
+    else:
+        print(f"Warning: no AMa spectrum found for {args.name}")
 
     if len(rec['f0M']):
         plot_peaks_on_spectrum('f0M spectrum', corpus['freqs'], rec['f0M'])
@@ -1104,6 +1115,40 @@ def run_plot_peaks(args):
         print(f"Warning: no f0M spectrum found for {args.name}")
 
     plt.show()
+
+
+def plot_lang_histogram_for_spectrum_kind(spectrumKind, langs, methodCount, freqs):
+
+    fig, axs = plt.subplots(len(langs.keys()), methodCount, figsize=(3 * methodCount, 10), layout="constrained", squeeze=False)
+
+    for line, (lang, specList) in enumerate(langs.items()):
+
+        # collect peak locations per peak-finding method
+        peakMethods = dict()
+
+        for rec in specList.values():
+            if spectrumKind in rec:
+                peaks = rec[spectrumKind]['peaks']
+
+                for methodName, methodPeaks in peaks.items():
+                    if methodName not in peakMethods:
+                        peakMethods[methodName] = []
+
+                    peakMethods[methodName].extend(freqs[methodPeaks['locs']])
+
+        # plot histogram for this language
+        axs[line][0].set_ylabel(lang)
+
+        for col, (methodName, peaks) in enumerate(peakMethods.items()):
+            ax = axs[line][col]
+            ax.hist(peaks, bins = freqs)
+            ax.set_xscale('log')
+
+            axs[0][col].set_title(methodName)
+
+    fig.suptitle(f"{spectrumKind} Peaks Histogram");
+    plt.show()
+
 
 def run_plot_histograms(args):
 
@@ -1117,39 +1162,17 @@ def run_plot_histograms(args):
     freqs = corpus['freqs']
     langs = corpus['langs']
 
+    methodCount = 0
+
     firstLang = next(iter(langs.values()))
-    firstRec = next(iter(firstLang.values()))
-    methodCount = len(firstRec['AMa']['peaks'])
+    for rec in firstLang.values():
+        if 'AMa' in rec:
+            methodCount = len(rec['AMa']['peaks'])
+            break
 
-    fig, axs = plt.subplots(len(corpus.keys()), methodCount, figsize=(3 * methodCount, 10), layout="constrained", squeeze=False)
+    plot_lang_histogram_for_spectrum_kind('AMa', langs, methodCount, freqs)
+    plot_lang_histogram_for_spectrum_kind('f0M', langs, methodCount, freqs)
 
-    for line, (lang, specList) in enumerate(corpus.items()):
-
-        # collect peak locations per peak-finding method
-        peakMethods = dict()
-
-        for rec in specList.values():
-            AMa = rec['AMa']
-            spectrum = AMa['spectrum']
-            peaks = AMa['peaks']
-
-            for methodName, methodPeaks in peaks.items():
-                if methodName not in peakMethods:
-                    peakMethods[methodName] = []
-
-                peakMethods[methodName].extend(freqs[methodPeaks['locs']])
-
-        # plot histogram for this language
-        axs[line][0].set_ylabel(lang)
-
-        for col, (methodName, peaks) in enumerate(peakMethods.items()):
-            ax = axs[line][col]
-            ax.hist(peaks, bins = freqs)
-            ax.set_xscale('log')
-
-            axs[0][col].set_title(methodName)
-
-    plt.show()
 
 
 def run_debug_plot_cwt(args):
