@@ -3,10 +3,10 @@ The `modpeaks.py` script exposes several commands to compute the AMa and f0M spe
 ## Installation
 
 - Clone the repository: `git clone https://github.com/LeoVarnet/DRhyaDS.git`
-- Open a terminal and go to the repository: `cd path/to/DRhyaDS`
 - Setup the python environment: 
 	- Create a new environment: `python -m venv path/to/env`
 	- Activate the environment: `source path/to/env/bin/activate` (on Linux and macOS) or `path/to/env/bin/activate` (on Windows)
+	- Go to the repository: `cd path/to/DRhyaDS`
 	- Install the required dependencies: `python -m pip install -r requirements.txt`
 
 ## Reproducing the Figures
