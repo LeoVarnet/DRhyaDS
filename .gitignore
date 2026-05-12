@@ -1,4 +1,3 @@
 .DS_Store
-results
-*.pk
+*.json
 __pycache__

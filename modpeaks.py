@@ -7,6 +7,9 @@ import librosa
 import numpy as np
 from numpy import polynomial as polynomial
 import scipy
+from scipy.signal._peak_finding import _identify_ridge_lines
+from scipy.signal._wavelets import _cwt, _ricker
+import pywt
 from matplotlib import pyplot as plt
 import json
 import time
@@ -469,10 +472,6 @@ def find_peaks_iwv(s, options):
 
 
 # Continuous Wavelet Transform Peak selection
-
-from scipy.signal._peak_finding import _identify_ridge_lines
-from scipy.signal._wavelets import _cwt, _ricker
-import pywt
 
 def find_peaks_cwt(s, options):
     wmin = options["wmin"]
