@@ -1072,12 +1072,12 @@ def run_compute_spectra(args):
     if os.path.isfile(args.input):
         # input is a single audio file
         print(f"Preprocessing single file {args.input}...")
-        corpus = compute_spectra_for_single_file(args.input, sliceDuration=4)
+        corpus = compute_spectra_for_single_file(args.input, sliceDuration=args.slice)
 
     elif os.path.isdir(args.input):
         # input is a corpus directory
         print("Preprocessing corpus...")
-        corpus = compute_spectra(args.input, sliceDuration=4)
+        corpus = compute_spectra(args.input, sliceDuration=args.slice)
 
     else:
         print(f"Error: couldn't find corpus {args.input}")
@@ -1256,6 +1256,9 @@ if __name__ == "__main__":
     computeSpectraParser.add_argument("input",
                                       help = "corpus directory or single wav file")
 
+    computeSpectraParser.add_argument("--slice",
+                                      default = 4,
+                                      help = "slice length, in seconds (default = 4s). Input recordings will be divided into slices of that length, and each slice is used to produce an AMa and f0M spectrum.")
     computeSpectraParser.set_defaults(func = run_compute_spectra)
 
     # find-peaks command

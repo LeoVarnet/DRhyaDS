@@ -37,9 +37,43 @@ You can also look at the peaks found by different methods on a single sample:
 
 TODO: detail all CLI options for users who wish to use the script beyond reproducing the paper's figures
 
-## Directory Structure of the Corpus
+### Computing Corpus Spectra
+```
+python modpeaks.py compute-spectra input [--slice slice] --out output
+
+	- input: the path to the corpus directory or to a single wav file.
+	- slice: slice length, in seconds (default = 4s). Input recordings are divided into slices of that length, and each slice is used to produce an AMa and f0M spectrum. 
+	- output: the path to the file where to save results. 
+```
 
 TODO: document the expected directory structure of the corpus
+
+
+### Finding Peaks
+
+```
+python modpeaks.py find-peaks spectra --out output
+
+	- spectra: the file containing the corpus spectra, as computed by the compute-spectra command.
+	- output: the path to the file where to save results.
+```
+
+### Plotting Peaks on a Single Spectrum
+
+```
+python modpeaks.py plot-peaks --name name peaks
+
+	- name: the name of the slice to plot.
+	- peaks: a path to a file containing spectra and peaks, as produced by the find-peaks command.
+```
+
+### Plotting Peak Histograms
+
+```
+python modpeaks.py plot-histograms peaks
+
+	- peaks: a path to a file containing spectra and peaks, as produced by the find-peaks command.
+```
 
 ## Format of the Spectra and Peaks Files
 
