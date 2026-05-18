@@ -381,31 +381,6 @@ def find_peaks_masdlr(s, options):
 
     return locs, peaks
 
-def find_peaks_asd(s, options):
-    """
-        Select peaks based on the average of the signed distance to peak in a given window
-        (Palshikar, 2009)
-    """
-    wlen = options["wlen"]
-
-    locs, _ = scipy.signal.find_peaks(s)
-
-    asd = np.empty((len(locs)))
-
-    for i, loc in enumerate(locs):
-        start = max(0, loc - int(wlen/2))
-        end = min(loc + int(wlen/2) + 1, len(s))
-        w = s[start:end]
-        p = s[loc]
-        asd[i] = np.mean(p - w)
-
-    sortIdx = np.flip(np.argsort(asd))
-
-    locs = locs[sortIdx][0:3]
-    peaks = s[locs]
-
-    return locs, peaks
-
 def find_peaks_sda(s, options):
     """
         Select peaks based on the signed distance from average of neighbors
@@ -634,12 +609,24 @@ def find_peaks_cwt(s, options):
 
 def find_peaks_for_spectrum(freqs,
                             spectrum,
-                            find_peaks,
-                            find_options,
-                            baseline_remove = None,
-                            baseline_options = None,
-                            smooth = None,
-                            smooth_options = None):
+                            method):
+
+    find_peaks = method["selection"][0]
+    find_options = method["selection"][1]
+
+    if 'baselineRemoval' in method:
+        baseline_remove = method["baselineRemoval"][0]
+        baseline_options = method["baselineRemoval"][1]
+    else:
+        baseline_remove = None
+        baseline_options = None
+
+    if 'smooth' in method:
+        smooth = method['smooth'][0]
+        smooth_options = method['smooth'][1]
+    else:
+        smooth = None
+        smooth_options = None
 
     raw = 10*np.log10(spectrum)
     s = raw
@@ -650,7 +637,9 @@ def find_peaks_for_spectrum(freqs,
 
     # baseline removal
     if baseline_remove != None:
+        tmp = s
         s = baseline_remove(s, baseline_options)
+        baseline = tmp - s
 
     # peak selection
     locs, peaks, *rest = find_peaks(s, find_options)
@@ -659,6 +648,9 @@ def find_peaks_for_spectrum(freqs,
     peaks = peaks - s[locs] + raw[locs]
 
     peak_data = {"locs": locs, "peaks": peaks}
+
+    if baseline_remove != None:
+        peak_data.update({ "baseline": baseline })
 
     # if len(rest):
     #     peak_scale_indices, scales, cwtData = rest
@@ -678,11 +670,8 @@ def find_peaks_from_corpus(corpus, methods):
                 AMa = rec['AMa']
                 AMaPeaks = dict()
 
-                for method in methods:
-                    method_name = method[0]
-                    args = method[1:]
-
-                    peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], *args)
+                for method_name, method in methods.items():
+                    peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], method)
                     AMaPeaks.update({method_name: peak_data})
 
                 AMa['peaks'] = AMaPeaks
@@ -692,11 +681,8 @@ def find_peaks_from_corpus(corpus, methods):
                 f0M = rec["f0M"]
                 f0MPeaks = dict()
 
-                for method in methods:
-                    method_name = method[0]
-                    args = method[1:]
-
-                    peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], *args)
+                for method_name, method in methods.items():
+                    peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], method)
                     f0MPeaks.update({method_name: peak_data})
 
                 f0M['peaks'] = f0MPeaks
@@ -725,6 +711,10 @@ def plot_peaks_on_spectrum(title, freqs, obj):
         ax = axs[line]
 
         ax.plot(freqs, logSpec)
+
+        if 'baseline' in methodPeaks:
+            ax.plot(freqs, methodPeaks['baseline'], ls='--')
+
         ax.scatter(freqs[locs], peakValues, marker=7, c='red')
         ax.set_xscale('log')
         ax.set_title(methodName)
@@ -827,37 +817,37 @@ def reconstruct_from_cwt(cwtData, scales):
 # wip: sanity check plot
 #----------------------------------------------------------------------------------------------------
 
-def plot_sanity_check_modnoise():
-    sr = 8000
-    n = 4*sr
-    t = np.arange(n)/sr
-    noise = np.random.random(size=(n))*2 - 1
-    mod0 = np.sin(2*3.14159*1*t)
-    mod1 = np.sin(2*3.14159*4*t)
-    mod2 = np.sin(2*3.14159*10*t)
+# def plot_sanity_check_modnoise():
+#     sr = 8000
+#     n = 4*sr
+#     t = np.arange(n)/sr
+#     noise = np.random.random(size=(n))*2 - 1
+#     mod0 = np.sin(2*3.14159*1*t)
+#     mod1 = np.sin(2*3.14159*4*t)
+#     mod2 = np.sin(2*3.14159*10*t)
 
-    modf = 0.2
-    sig = noise * (1+modf*mod0) * (1+modf*mod1) * (1+modf*mod2)
+#     modf = 0.2
+#     sig = noise * (1+modf*mod0) * (1+modf*mod1) * (1+modf*mod2)
 
-    AMspec, freqs = avg_AMa_from_signal(sig, sr)
+#     AMspec, freqs = avg_AMa_from_signal(sig, sr)
 
-    plt.plot(t, noise)
-    plt.plot(t, sig)
+#     plt.plot(t, noise)
+#     plt.plot(t, sig)
 
-    methods = [
-        [
-            "cwt_s0.1-20_dj0.1",
-            find_peaks_cwt,
-            {
-                "wmin": 1,
-                "wmax": 20,
-            }
-        ]
-    ]
+#     methods = [
+#         [
+#             "cwt_s0.1-20_dj0.1",
+#             find_peaks_cwt,
+#             {
+#                 "wmin": 1,
+#                 "wmax": 20,
+#             }
+#         ]
+#     ]
 
-    plot_single_spectrum_peaks_for_all_methods("Modulated Noise", freqs, AMspec, methods)
+#     plot_single_spectrum_peaks_for_all_methods("Modulated Noise", freqs, AMspec, methods)
 
-    plt.show();
+#     plt.show();
 
 
 #----------------------------------------------------------------------------------------------------
@@ -895,179 +885,6 @@ class NumpyDecoder(json.JSONDecoder):
 # Main program
 #-------------------------------------------------------------------------------------------------------------------------
 
-# Methods / parameters under test
-# methods_scipy = [
-#     [
-#         "fit5_scipy_height_w4_p4_l20",
-#         find_peaks_scipy,
-#         {
-#             "wlen": 20,
-#             "sortBy": "height"
-#         },
-#         baseline_remove_polyfit,
-#         {
-#             "polyfitDegree": 5
-#         }
-#     ],
-
-#     #NOTE: different smoothing functions
-#     [
-#         "mmin_scipy_w4_p4_l20",
-#         find_peaks_scipy,
-#         {
-#             "width": 4,
-#             "prominence": 4,
-#             "wlen": 20
-#         },
-#         baseline_remove_monotone_minimum
-#     ],
-#     [
-#         "smooth_scipy_w4_p4_l20",
-#         find_peaks_scipy,
-#         {
-#             "width": 4,
-#             "prominence": 4,
-#             "wlen": 20
-#         },
-#         baseline_remove_smoothed,
-#         {
-#             "wlen": 20
-#         }
-#     ],
-#     [
-#         "slmin_scipy_w4_p4_l20",
-#         find_peaks_scipy,
-#         {
-#             "width": 4,
-#             "prominence": 4,
-#             "wlen": 20
-#         },
-#         baseline_remove_smoothed_local_minima,
-#         {
-#             "wlen": 20
-#         }
-#     ],
-#     [
-#         "fit5_scipy_width_w4_p4_l20",
-#         find_peaks_scipy,
-#         {
-#             "wlen": 20,
-#             "sortBy": "width"
-#         },
-#         baseline_remove_polyfit,
-#         {
-#             "polyfitDegree": 5
-#         }
-#     ],
-# ]
-
-# methods_exp = [
-#     # NOTE: these don't work very well at all...
-#     [
-#         "fit5_entropy_w10",
-#         find_peaks_entropy,
-#         {
-#             "wlen": 10
-#         },
-#         baseline_remove_polyfit,
-#         {
-#             "polyfitDegree": 5
-#         }
-#     ],
-#     [
-#         "fit5_std_w20",
-#         find_peaks_stddev,
-#         {
-#             "wlen": 20
-#         },
-#         baseline_remove_polyfit,
-#         {
-#             "polyfitDegree": 5
-#         }
-#     ],
-#     [
-#         "fit5_ivw_w21",
-#         find_peaks_iwv,
-#         {
-#             "wlen": 21
-#         },
-#         baseline_remove_polyfit,
-#         {
-#             "polyfitDegree": 5
-#         }
-#     ]
-# ]
-
-# methods_palishkar = [
-#     # Palishkar, 2009
-#     [
-#         "fit5_scipy_prom_w4_p4_l20",
-#         find_peaks_scipy,
-#         {
-#             "wlen": 20,
-#             "sortBy": "prominence"
-#         },
-#         baseline_remove_polyfit,
-#         {
-#             "polyfitDegree": 5
-#         }
-#     ],
-#     [
-#         "fit5_masdlr_w10",
-#         find_peaks_masdlr,
-#         {
-#             "wlen": 10
-#         },
-#         baseline_remove_polyfit,
-#         {
-#             "polyfitDegree": 5
-#         }
-#     ],
-#     [
-#         "fit5_asd_w10",
-#         find_peaks_asd,
-#         {
-#             "wlen": 10
-#         },
-#         baseline_remove_polyfit,
-#         {
-#             "polyfitDegree": 5
-#         }
-#     ],
-#     [
-#         "fit5_asd_w10",
-#         find_peaks_asd,
-#         {
-#             "wlen": 10
-#         },
-#         baseline_remove_polyfit,
-#         {
-#             "polyfitDegree": 5
-#         }
-#     ],
-# ]
-
-# methods_cwt = [
-#     [
-#         "cwt_s0.1-20_dj0.1",
-#         find_peaks_cwt,
-#         {
-#             "wmin": 1,
-#             "wmax": 20,
-#         }
-#     ],
-#     [
-#         "cwt_s0.1-20_dj0.1_centroid",
-#         find_peaks_cwt,
-#         {
-#             "wmin": 1,
-#             "wmax": 20,
-#             "peak_estimate": "centroid",
-#         }
-#     ],
-
-# ]
-
 def run_compute_spectra(args):
     if os.path.isfile(args.input):
         # input is a single audio file
@@ -1096,50 +913,176 @@ def run_find_peaks(args):
         corpus = json.load(f, cls=NumpyDecoder)
     print("ok")
 
-    methods = [
-         [
-             "cwt_s0.1-20_dj0.1",
-             find_peaks_cwt,
-             {
-                 "wmin": 1,
-                 "wmax": 20,
-             }
-         ],
-         [
-             "fit5_scipy_prom_w4_p4_l20",
-             find_peaks_scipy,
-             {
-                 "wlen": 20,
-                 "sortBy": "prominence"
-             },
-             baseline_remove_polyfit,
-             {
-                 "polyfitDegree": 5
-             }
-         ],
-         [
-             "fit5_masdlr_w10",
-             find_peaks_masdlr,
-             {
-                 "wlen": 10
-             },
-             baseline_remove_polyfit,
-             {
-                 "polyfitDegree": 5
-             }
-         ],
-         [
-             "fit5_asd_w10",
-             find_peaks_asd,
-             {
-                 "wlen": 10
-             },
-             baseline_remove_polyfit,
-             {
-                 "polyfitDegree": 5
-             }
-         ]
-    ]
+    methods = {
+        "cwt": {
+            "selection": [
+                find_peaks_cwt,
+                {
+                    "wmin": 1,
+                    "wmax": 40,
+                }
+            ]
+        },
+        "prominence": {
+            "selection": [
+                find_peaks_scipy,
+                {
+                    "wlen": 40,
+                    "sortBy": "prominence"
+                }
+            ],
+            "baselineRemoval": [
+                baseline_remove_polyfit,
+                {
+                    "polyfitDegree": 5
+                }
+            ],
+        },
+        "width": {
+            "selection": [
+                find_peaks_scipy,
+                {
+                    "wlen": 40,
+                    "sortBy": "width"
+                }
+            ],
+            "baselineRemoval": [
+                baseline_remove_polyfit,
+                {
+                    "polyfitDegree": 5
+                }
+            ],
+        },
+        "asd": {
+            "selection": [
+                find_peaks_asd,
+                {
+                    "wlen": 40,
+                }
+            ],
+            "baselineRemoval": [
+                baseline_remove_polyfit,
+                {
+                    "polyfitDegree": 5
+                }
+            ]
+        },
+        "sda": {
+            "selection": [
+                find_peaks_sda,
+                {
+                    "wlen": 40,
+                }
+            ],
+            "baselineRemoval": [
+                baseline_remove_polyfit,
+                {
+                    "polyfitDegree": 5
+                }
+            ]
+        },
+        "masdlr": {
+            "selection": [
+                find_peaks_masdlr,
+                {
+                    "wlen": 40,
+                }
+            ],
+            "baselineRemoval": [
+                baseline_remove_polyfit,
+                {
+                    "polyfitDegree": 5
+                }
+            ]
+        },
+        "entropy": {
+            "selection": [
+                find_peaks_entropy,
+                {
+                    "wlen": 40,
+                }
+            ],
+            "baselineRemoval": [
+                baseline_remove_polyfit,
+                {
+                    "polyfitDegree": 5
+                }
+            ]
+        },
+        "stddev": {
+            "selection": [
+                find_peaks_stddev,
+                {
+                    "wlen": 40,
+                }
+            ],
+            "baselineRemoval": [
+                baseline_remove_polyfit,
+                {
+                    "polyfitDegree": 5
+                }
+            ]
+        },
+        "iwv": {
+            "selection": [
+                find_peaks_iwv,
+                {
+                    "wlen": 40,
+                }
+            ],
+            "baselineRemoval": [
+                baseline_remove_polyfit,
+                {
+                    "polyfitDegree": 5
+                }
+            ]
+        }
+    }
+
+    # methods = [
+    #      [
+    #          "cwt_s0.1-20_dj0.1",
+    #          find_peaks_cwt,
+    #          {
+    #              "wmin": 1,
+    #              "wmax": 20,
+    #          }
+    #      ],
+    #      [
+    #          "fit5_scipy_prom_w4_p4_l20",
+    #          find_peaks_scipy,
+    #          {
+    #              "wlen": 20,
+    #              "sortBy": "prominence"
+    #          },
+    #          baseline_remove_polyfit,
+    #          {
+    #              "polyfitDegree": 5
+    #          }
+    #      ],
+    #      [
+    #          "fit5_masdlr_w10",
+    #          find_peaks_masdlr,
+    #          {
+    #              "wlen": 10
+    #          },
+    #          baseline_remove_polyfit,
+    #          {
+    #              "polyfitDegree": 5
+    #          }
+    #      ],
+    #      [
+    #          "fit5_asd_w10",
+    #          find_peaks_asd,
+    #          {
+    #              "wlen": 10
+    #          },
+    #          baseline_remove_polyfit,
+    #          {
+    #              "polyfitDegree": 5
+    #          }
+    #      ]
+    # ]
 
     corpusWithPeaks = find_peaks_from_corpus(corpus, methods)
 
