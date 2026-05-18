@@ -579,29 +579,13 @@ def find_peaks_cwt(s, options):
     peak_scale_indices = peak_scale_indices[sortIdx][0:3]
     peaks = s[locs][0:3]
 
-    #NOTE: plot cwt coeffs and ridge lines
-    if "show_ridge_lines" in options:
-        peak_colors=['red', 'green', 'blue']
+    ridge_lines = [
+        ridge_lines[sortIdx[0]],
+        ridge_lines[sortIdx[1]],
+        ridge_lines[sortIdx[2]],
+    ]
 
-        fig, ax = plt.subplots(1, 1)
-        ax.imshow(cwtData)
-
-        selected_ridge_lines = [
-            ridge_lines[sortIdx[0]],
-            ridge_lines[sortIdx[1]],
-            ridge_lines[sortIdx[2]],
-        ]
-
-        ax.plot(selected_ridge_lines[0][1], selected_ridge_lines[0][0], color=peak_colors[0])
-        ax.plot(selected_ridge_lines[1][1], selected_ridge_lines[1][0], color=peak_colors[1])
-        ax.plot(selected_ridge_lines[2][1], selected_ridge_lines[2][0], color=peak_colors[2])
-
-#        for r in ridge_lines:
-#            ax.plot(r[1], r[0])
-
-        ax.scatter(locs, peak_scale_indices, marker=7, c=peak_colors)
-
-    return locs, peaks, peak_scale_indices, scales, cwtData
+    return locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines
 
 #----------------------------------------------------------------------------------------------------
 # Find peaks in corpus' spectra using a set of methods
@@ -1039,51 +1023,6 @@ def run_find_peaks(args):
         }
     }
 
-    # methods = [
-    #      [
-    #          "cwt_s0.1-20_dj0.1",
-    #          find_peaks_cwt,
-    #          {
-    #              "wmin": 1,
-    #              "wmax": 20,
-    #          }
-    #      ],
-    #      [
-    #          "fit5_scipy_prom_w4_p4_l20",
-    #          find_peaks_scipy,
-    #          {
-    #              "wlen": 20,
-    #              "sortBy": "prominence"
-    #          },
-    #          baseline_remove_polyfit,
-    #          {
-    #              "polyfitDegree": 5
-    #          }
-    #      ],
-    #      [
-    #          "fit5_masdlr_w10",
-    #          find_peaks_masdlr,
-    #          {
-    #              "wlen": 10
-    #          },
-    #          baseline_remove_polyfit,
-    #          {
-    #              "polyfitDegree": 5
-    #          }
-    #      ],
-    #      [
-    #          "fit5_asd_w10",
-    #          find_peaks_asd,
-    #          {
-    #              "wlen": 10
-    #          },
-    #          baseline_remove_polyfit,
-    #          {
-    #              "polyfitDegree": 5
-    #          }
-    #      ]
-    # ]
-
     corpusWithPeaks = find_peaks_from_corpus(corpus, methods)
 
     print(f"Writing results to {args.out} ...", end='', flush=True)
@@ -1181,7 +1120,61 @@ def run_plot_histograms(args):
 
 
 def run_debug_plot_cwt(args):
-    pass
+    print("Loading corpus spectra...", end='', flush=True)
+    with open(args.spectra, 'rb') as f:
+        corpus = json.load(f, cls=NumpyDecoder)
+    print("ok")
+
+    freqs = corpus['freqs']
+
+    spectrum = None
+    for lang in corpus['langs'].values():
+        if args.name in lang:
+            if 'AMa' not in lang[args.name]:
+                print(f"Error: could not find AMa spectrum for slice {args.name}")
+                exit(-1)
+
+            spectrum = lang[args.name]['AMa']['spectrum']
+            break
+
+    if spectrum is None:
+        print(f"Error: could not find slice '{args.name}' in corpus spectra")
+        exit(-1)
+
+    s = 10*np.log10(spectrum)
+
+    locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, {'wmin': 1, 'wmax': 40})
+
+    print("locs:")
+    print(locs)
+
+    fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(10, 10), layout="constrained")
+    peak_colors=['red', 'green', 'blue']
+
+    # show spectrum and reconstructed signal with only coeffs corresponding to selected peak widths
+    for i, scaleIndex in enumerate(peak_scale_indices):
+        peakCoeffs = cwtData[scaleIndex:]
+        peakScales = scales[scaleIndex:]
+
+        #r = reconstruct_from_cwt(peakCoeffs, peakScales)
+        #ax0.plot(freqs, r, color = peak_colors[i])
+
+        ax0.plot(freqs, cwtData[scaleIndex]/scales[scaleIndex]**0.5, color=peak_colors[i])
+
+    ax0.plot(freqs, s)
+    ax0.scatter(freqs[locs], peaks, marker=7, c=peak_colors)
+    ax0.set_xscale('log')
+
+    # show ridge lines
+    ax1.imshow(cwtData)
+
+    ax1.plot(ridge_lines[0][1], ridge_lines[0][0], color=peak_colors[0])
+    ax1.plot(ridge_lines[1][1], ridge_lines[1][0], color=peak_colors[1])
+    ax1.plot(ridge_lines[2][1], ridge_lines[2][0], color=peak_colors[2])
+
+    ax1.scatter(locs, peak_scale_indices, marker=7, c=peak_colors)
+
+    plt.show()
 
 
 if __name__ == "__main__":
