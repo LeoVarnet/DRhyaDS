@@ -169,6 +169,65 @@ def compute_spectra(corpusDir, sliceDuration = None, exclude_langs = []):
 
     return result
 
+
+def compute_spectra_for_single_file(path, sliceDuration = None, exclude_langs = []):
+
+    result = dict()
+    freqs = []
+
+    fileName = os.path.basename(path)
+    path = os.path.dirname(path)
+
+    print(f"Processing {fileName}...", end = '', flush=True)
+
+    # make slices and submit them for processing
+    sliceCount = 0
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+    futures = []
+
+    duration = librosa.get_duration(path = path + '/' + fileName)
+
+    numSlices = int(math.ceil(duration / sliceDuration)) if sliceDuration != None else 1
+    sliceCount += numSlices
+
+    for i in range(numSlices):
+        offset = i*sliceDuration if sliceDuration != None else 0
+        f = executor.submit(compute_spectra_from_slice, path, fileName, i, offset, sliceDuration)
+        futures.append(f)
+
+    print(f"submitted {sliceCount} slices");
+
+    # collect results in specDict
+    resultIt = concurrent.futures.as_completed(futures)
+    specDict = dict()
+
+    startTime = time.time()
+
+    for index, f in enumerate(resultIt):
+        name, entry, freqs = f.result()
+
+        if entry != None:
+            specDict.update(entry)
+            globalFreqs = freqs #NOTE(martin): freqs is always the same if defined
+        else:
+            print(f"Warning: {name} ignored because it only has null samples")
+
+        estSpeed = (index+1)/(time.time() - startTime)
+        days, hours, minutes, seconds = seconds_to_dhms((sliceCount - index - 1) / estSpeed)
+
+        print(f"[{index+1}/{sliceCount}] processed '{name}' (ETC={days}d{hours}h{minutes}m{seconds}s)")
+
+    result['n/a'] = specDict
+
+    result = {
+        "freqs": globalFreqs,
+        "langs": result,
+    }
+
+    return result
+
+
+
 #-------------------------------------------------------------------------------------------------------------------------
 # Smoothing
 #-------------------------------------------------------------------------------------------------------------------------
@@ -1012,20 +1071,24 @@ class NumpyDecoder(json.JSONDecoder):
 def run_compute_spectra(args):
     if os.path.isfile(args.input):
         # input is a single audio file
-        pass
+        print(f"Preprocessing single file {args.input}...")
+        corpus = compute_spectra_for_single_file(args.input, sliceDuration=4)
+
     elif os.path.isdir(args.input):
         # input is a corpus directory
         print("Preprocessing corpus...")
         corpus = compute_spectra(args.input, sliceDuration=4)
-        print("ok")
-        print(f"Writing spectra to {args.out} ...", end='', flush=True)
 
-        with open(args.out, 'w') as f:
-            json.dump(corpus, f, cls=NumpyEncoder)
-        print("ok")
     else:
         print(f"Error: couldn't find corpus {args.input}")
         exit(-1)
+
+    print("ok")
+    print(f"Writing spectra to {args.out}...", end='', flush=True)
+    with open(args.out, 'w') as f:
+        json.dump(corpus, f, cls=NumpyEncoder)
+    print("ok")
+
 
 def run_find_peaks(args):
     print("Loading corpus spectra...", end='', flush=True)
