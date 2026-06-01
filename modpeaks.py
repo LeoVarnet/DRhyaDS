@@ -1005,73 +1005,73 @@ def run_plot_histograms(args):
     # prepare subplots
 
     freqs = corpus['freqs']
-    langs = corpus['langs']
 
-    method = {
-        "selection": [
-            find_peaks_cwt,
-            {
-                "wmin": 1,
-                "wmax": 40,
-            }
-        ]
-    }
+    if args.lang == None:
+        langs = corpus['langs']
+    else:
+        langs = { args.lang: corpus['langs'][args.lang] }
 
-    fig, axs = plt.subplots(len(langs), 2, layout="constrained", squeeze=False)
+    if args.method == None:
+        methods = defaultMethods
+    else:
+        methods = { args.method : defaultMethods[args.method] }
+
+
+    fig, axs = plt.subplots(len(langs) * len(methods), 2, layout="constrained", squeeze=False)
     fig.set_figwidth(10)
+
+    if len(langs)*len(methods) > 1:
+        fig.set_figheight(10)
 
     for langIndex, (lang, slices) in enumerate(langs.items()):
 
         for specIndex, specKind in enumerate(['AMa', 'f0M']):
             peaks = []
 
-            for rec in slices.values():
-                if specKind in rec:
-                    spectrum = rec[specKind]['spectrum']
-                    recPeaks = find_peaks_for_spectrum(freqs, spectrum, method)
-                    peaks.extend(freqs[recPeaks['locs']])
+            for methodIndex, (methodName, method) in enumerate(methods.items()):
 
-            # fit gaussian mixture over peaks
+                for rec in slices.values():
+                    if specKind in rec:
+                        spectrum = rec[specKind]['spectrum']
+                        recPeaks = find_peaks_for_spectrum(freqs, spectrum, method)
+                        peaks.extend(freqs[recPeaks['locs']])
 
-            minAic = np.inf
-            minNComp = 0
-            minG = None
+                # fit gaussian mixture over peaks
+                minAic = np.inf
+                minNComp = 0
+                minG = None
 
-            for nComp in range(1, 8):
-                g = mixture.GaussianMixture(n_components=nComp, covariance_type='full')
-                X = [[x] for x in np.log10(peaks)]
-                g.fit(X)
+                for nComp in range(1, 8):
+                    g = mixture.GaussianMixture(n_components=nComp, covariance_type='full')
+                    X = [[x] for x in np.log10(peaks)]
+                    g.fit(X)
 
-                aic = g.aic(np.asarray(X))
-                print(f"n={nComp}, aic={aic:.2f}")
+                    aic = g.aic(np.asarray(X))
+                    print(f"n={nComp}, aic={aic:.2f}")
 
-                if aic < minAic:
-                    minNComp = nComp
-                    minAic = aic
-                    minG = g
+                    if aic < minAic:
+                        minNComp = nComp
+                        minAic = aic
+                        minG = g
 
-                    means = g.means_.ravel()
-                    covariances = g.covariances_.ravel()
-                    weights = g.weights_.ravel()
+                        means = g.means_.ravel()
+                        covariances = g.covariances_.ravel()
+                        weights = g.weights_.ravel()
 
-            print("")
+                print("")
 
-            ax = axs[langIndex][specIndex]
+                ax = axs[langIndex*len(method)+methodIndex][specIndex]
 
-            ax.plot(freqs, 10**np.exp(minG.score_samples(np.log10(freqs.reshape(-1, 1)))), color='red')
-            ax.text(0.02, 0.9, f"#components = {minNComp},\n Akaike = {minAic:.2f}", transform=ax.transAxes)
+                ax.plot(freqs, 10**np.exp(minG.score_samples(np.log10(freqs.reshape(-1, 1)))), color='red')
+                ax.text(0.01, 0.99, f"n = {minNComp}", verticalalignment='top',transform=ax.transAxes, color='red')
 
-            #################################
-            # TODO: plot each gaussian individually?
-            #################################
-            # for i in range(0, 3):
-            #     gauss = np.exp(-(np.log10(freqs) - means[i]) ** 2 / (2 * covariances[i]))
-            #     gauss = gauss / np.trapezoid(gauss, freqs) * weights[i]
-            #     ax.plot(np.log10(freqs), gauss, color='green')
+                ax.hist(peaks, bins = freqs)
+                ax.set_xscale('log')
+                ax.set_title(f"{lang} {specKind} Peaks ({methodName})")
 
-            ax.hist(peaks, bins = freqs)
-            ax.set_xscale('log')
-            ax.set_title(f"{lang} {specKind} Peaks")
+                if len(methods)*len(langs) == 1:
+                    ax.set_xlabel('frequency (Hz)')
+                    ax.set_ylabel('peak count')
 
     plt.show()
 
@@ -1261,6 +1261,12 @@ if __name__ == "__main__":
                                            description = "Plot a peak histogram for each language, using peaks found by the CWT method")
     plotHistParser.add_argument("spectra",
                                 help = "spectra file, as produced by the compute-spectra command")
+
+    plotHistParser.add_argument("--lang",
+                                help = "plot histograms only for selected language")
+
+    plotHistParser.add_argument("--method",
+                                help = "plot histograms only for selected peak-finding method")
 
     plotHistParser.set_defaults(func = run_plot_histograms)
 
