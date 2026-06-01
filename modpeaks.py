@@ -1192,6 +1192,18 @@ def run_list_slices(args):
         for name in lang.keys():
             print(name)
 
+def run_plot_waveform(args):
+    sig, sr = librosa.load(args.file, sr = None)
+    time = np.arange(0, len(sig)) / sr
+
+    plt.plot(time, sig, color='firebrick')
+    plt.margins(x=0)
+    ax = plt.gca()
+    ax.set_xlabel('time (s)')
+    ax.set_ylabel('amplitude')
+    ax.get_figure().set_figwidth(10)
+    plt.show()
+
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description = "This script offers several subcommands to find and compare peaks in AMa and f0M spectra of a cross-linguistic speech corpora using a collection of peak-finding methods")
@@ -1209,6 +1221,7 @@ if __name__ == "__main__":
 
     computeSpectraParser.add_argument("--slice",
                                       default = 4,
+                                      type = float,
                                       help = "slice length, in seconds (default = 4s). Input recordings will be divided into slices of that length, and each slice is used to produce an AMa and f0M spectrum.")
     computeSpectraParser.set_defaults(func = run_compute_spectra)
 
@@ -1269,6 +1282,14 @@ if __name__ == "__main__":
                                     help = "spectra file, as produced by the compute-spectra command")
 
     debugPlotCWTParser.set_defaults(func = run_debug_plot_cwt)
+
+
+    # plot waveform
+    plotWaveform = subparsers.add_parser("plot-waveform",
+                                         description = "Plot a waveform from an audio file")
+    plotWaveform.add_argument("file",
+                              help = "audio file to plot")
+    plotWaveform.set_defaults(func = run_plot_waveform)
 
     args = parser.parse_args()
     args.func(args)
