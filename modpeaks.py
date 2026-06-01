@@ -1083,10 +1083,7 @@ def reconstruct_from_cwt(cwtData, scales):
     return r
 
 def run_debug_plot_cwt(args):
-    print("Loading corpus spectra...", end='', flush=True)
-    with open(args.spectra, 'rb') as f:
-        corpus = json.load(f, cls=NumpyDecoder)
-    print("ok")
+    corpus = load_spectra(args.spectra)
 
     freqs = corpus['freqs']
 
@@ -1170,6 +1167,13 @@ def run_debug_plot_cwt(args):
     plt.show()
 
 
+def run_list_slices(args):
+    corpus = load_spectra(args.spectra)
+
+    for lang in corpus['langs'].values():
+        for name in lang.keys():
+            print(name)
+
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description = "This script offers several subcommands to find and compare peaks in AMa and f0M spectra of a cross-linguistic speech corpora using a collection of peak-finding methods")
@@ -1228,6 +1232,13 @@ if __name__ == "__main__":
                                 help = "spectra file, as produced by the compute-spectra command")
 
     plotHistParser.set_defaults(func = run_plot_histograms)
+
+    # list slice names
+    listSlicesParser = subparsers.add_parser("list-slices",
+                                             description = "List the names of the slices in a spectra file produced by the compute-spectra command")
+    listSlicesParser.add_argument("spectra",
+                                  help = "spectra file")
+    listSlicesParser.set_defaults(func = run_list_slices)
 
     # debug-plot-cwt
     debugPlotCWTParser = subparsers.add_parser("debug-plot-cwt",
