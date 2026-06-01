@@ -1018,6 +1018,7 @@ def run_plot_histograms(args):
     }
 
     fig, axs = plt.subplots(len(langs), 2, layout="constrained", squeeze=False)
+    fig.set_figwidth(10)
 
     for langIndex, (lang, slices) in enumerate(langs.items()):
 
@@ -1031,17 +1032,34 @@ def run_plot_histograms(args):
                     peaks.extend(freqs[recPeaks['locs']])
 
             # fit gaussian mixture over peaks
-            g = mixture.GaussianMixture(n_components=3, covariance_type='full')
-            X = [[x] for x in np.log10(peaks)]
-            g.fit(X)
 
-            means = g.means_.ravel()
-            covariances = g.covariances_.ravel()
-            weights = g.weights_.ravel()
+            minAic = np.inf
+            minNComp = 0
+            minG = None
+
+            for nComp in range(1, 8):
+                g = mixture.GaussianMixture(n_components=nComp, covariance_type='full')
+                X = [[x] for x in np.log10(peaks)]
+                g.fit(X)
+
+                aic = g.aic(np.asarray(X))
+                print(f"n={nComp}, aic={aic:.2f}")
+
+                if aic < minAic:
+                    minNComp = nComp
+                    minAic = aic
+                    minG = g
+
+                    means = g.means_.ravel()
+                    covariances = g.covariances_.ravel()
+                    weights = g.weights_.ravel()
+
+            print("")
 
             ax = axs[langIndex][specIndex]
 
-            ax.plot(freqs, 10**np.exp(g.score_samples(np.log10(freqs.reshape(-1, 1)))), color='red')
+            ax.plot(freqs, 10**np.exp(minG.score_samples(np.log10(freqs.reshape(-1, 1)))), color='red')
+            ax.text(0.02, 0.9, f"#components = {minNComp},\n Akaike = {minAic:.2f}", transform=ax.transAxes)
 
             #################################
             # TODO: plot each gaussian individually?
