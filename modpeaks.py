@@ -965,18 +965,21 @@ def run_plot_peaks(args):
         if specKind not in rec:
             print(f"Warning: no {specKind} spectrum found for {args.name}")
 
+    spectraKinds = ['AMa'] if args.only_ama else ['AMa', 'f0M']
+
     if args.method is None:
         methods = defaultMethods
-        fig, axs = plt.subplots(len(methods), 2, figsize=(10, 10), layout='constrained', squeeze=False)
+        fig, axs = plt.subplots(len(methods), len(spectraKinds), figsize=(10, 10), layout='constrained', squeeze=False)
     else:
         methods = {
             args.method: defaultMethods[args.method]
         }
-        fig, axs = plt.subplots(2, 1, figsize = (10, 10), layout='constrained', squeeze=False)
-        axs = [[axs[0][0], axs[1][0]]]
+        fig, axs = plt.subplots(len(spectraKinds), 1, figsize = (10, len(spectraKinds)*5), layout='constrained', squeeze=False)
+        if len(spectraKinds) > 1:
+            axs = [[axs[0][0], axs[1][0]]]
 
     for methodIndex, (methodName, method) in enumerate(methods.items()):
-        for specIndex, specKind in enumerate(['AMa', 'f0M']):
+        for specIndex, specKind in enumerate(spectraKinds):
             if specKind in rec:
                 spectrum = rec[specKind]['spectrum']
                 peaks = find_peaks_for_spectrum(freqs, spectrum, method)
@@ -990,10 +993,20 @@ def run_plot_peaks(args):
                 ax.plot(freqs, logSpec)
 
                 if args.show_baseline and 'baseline' in peaks:
+                    # show the baseline computed by the peak-finding method, if any
                     ax.plot(freqs, peaks['baseline'], ls='--')
+
+                if args.show_filtered:
+                    # filter the spectrum with a lowpass filter
+                    sos = scipy.signal.butter(6, Wn = 0.1, btype='lowpass', output='sos')
+                    filtered = scipy.signal.sosfiltfilt(sos, logSpec)
+                    ax.plot(freqs, filtered, ls='--', color='green')
 
                 ax.scatter(freqs[locs], peakValues, marker=7, c='red')
                 ax.set_xscale('log')
+                ax.set_xlabel('frequency (Hz)')
+                ax.set_ylabel('amplitude (dB)')
+
                 ax.set_title(f"{specKind} Peaks ({methodName})")
 
     plt.show()
@@ -1124,7 +1137,7 @@ def run_debug_plot_cwt(args):
     cwtParams = {
         'wmin': 1,
         'wmax': 40,
-        'peak_estimate': 'centroid'
+        'peak_estimate': 'fine'
     }
     locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, cwtParams)
 
@@ -1143,9 +1156,7 @@ def run_debug_plot_cwt(args):
     # show spectrum and reconstructed signal with only coeffs corresponding to selected ridges
     for i, scaleIndex in enumerate(peak_scale_indices):
 
-        #ridgeStart = np.min(ridge_lines[i][0])
-
-        ridgeStart = peak_scale_indices[i]
+        ridgeStart = np.min(ridge_lines[i][0])
         ridgeEnd = np.max(ridge_lines[i][0])
 
         peakCoeffs = cwtData[ridgeStart:ridgeEnd]
@@ -1247,9 +1258,17 @@ if __name__ == "__main__":
     plotSpectraParser.add_argument('--method',
                                    help = "plot peaks using a single peak-finding method")
 
+    plotSpectraParser.add_argument('--only-ama',
+                                   action = 'store_true',
+                                   help = "plot only AMa spectrum")
+
     plotSpectraParser.add_argument("--show-baseline",
                                    action = 'store_true',
                                    help = "show estimated spectrum baseline")
+
+    plotSpectraParser.add_argument("--show-filtered",
+                                   action = 'store_true',
+                                   help = "show a filtered version of the spectrum")
 
     plotSpectraParser.add_argument("spectra",
                                    help = "spectra file, as produced by the compute-spectra command")
