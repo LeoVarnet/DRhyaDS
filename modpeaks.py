@@ -16,6 +16,7 @@ from matplotlib import ticker
 import json
 import time
 import concurrent
+import itertools
 #--------------------------------------------------------------------
 # pyTMST helpers
 #--------------------------------------------------------------------
@@ -238,6 +239,7 @@ def smooth_avg(d, options):
         This is just a rolling avg with a rect window of size W
     """
     W = options["wlen"]
+    W = math.ceil(W / 2) * 2
     padded = np.pad(d, W, mode='edge')
     smoothed = np.convolve(np.ones(W)/W, padded, mode='valid')[int(W/2):-(int(W/2)+1)]
     return smoothed
@@ -1203,12 +1205,81 @@ def run_list_slices(args):
         for name in lang.keys():
             print(name)
 
+def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin):
+    """
+        Slices sig into intonational groups based on silences. Each group is at least minGroupLenght long,
+        and groups are separated by silences that are at least minSilenceLenght long.
+        Groups begins and ends overlap with previous and following silence for a duration equal to the margin parameter.
+
+        Returns a list of (begin, end) indices of groups
+    """
+
+    margin = max(margin, minSilenceLength / 2)
+
+    # compare signal moving rms to global rms
+    globalRMS = np.sqrt(np.mean(sig*sig))
+    movingRMS = np.sqrt(smooth_avg(sig*sig, {"wlen": 0.08*sr}))
+    gate = movingRMS > 0.1*globalRMS
+
+    # only keep silences greater than minSilenceDuration, and make group at least minGroupDuration long
+    minSilenceDuration = 0.1
+    minGroupDuration = 2
+
+    runs = [list(g) for k, g in itertools.groupby(gate)]
+    groupGate = []
+    groupDuration = 0
+
+    for r in runs:
+        if r[0] == 1:
+            groupGate.extend(r)
+            groupDuration += len(r) / sr
+        elif groupDuration == 0:
+            groupGate.extend(r)
+        elif len(r) < minSilenceDuration * sr or groupDuration < minGroupDuration:
+            groupGate.extend([1]*len(r))
+            groupDuration += len(r) / sr
+        else:
+            groupGate.extend(r)
+            groupDuration = 0
+
+    # compute group begin/end indices
+    edges = [idx+1 for idx in range(0, len(groupGate)-1) if groupGate[idx] != groupGate[idx+1]]
+
+    if groupGate[edges[0]] == 0:
+        # we start with a ones run, so add the first begin index
+        edges = [0, *edges]
+    if groupGate[edges[-1]] == 1:
+        # we finish with a ones run, so add the last end index
+        edges = [*edges, len(groupGate)]
+
+    # group edges by begin/end pairs
+    groupIndices = zip(*[iter(edges)]*2)
+
+    # extend groups a little bit to make sure they start and end inside silence
+    groupIndices = [(max(0, b - int(sr*margin)), min(len(sig), e + int(sr*margin))) for b, e in groupIndices]
+
+    return groupIndices
+
+
 def run_plot_waveform(args):
     sig, sr = librosa.load(args.file, sr = None)
     time = np.arange(0, len(sig)) / sr
 
     plt.plot(time, sig, color='firebrick')
     plt.margins(x=0)
+
+    if args.show_slices:
+        groups = slice_on_silences(sig, sr, minSilenceLength = 0.1, minGroupLength = 2, margin = 0.05)
+
+        # construct 'gate' signal to show groups
+        gate  = [0] * groups[0][0]
+        for b, e in groups:
+            gate.extend([0] * (b - len(gate)))
+            gate.extend([1] * (e - b))
+        gate.extend([0]*(groups[-1][1] - len(gate)))
+
+        plt.plot(time, gate, color='green')
+
     ax = plt.gca()
     ax.set_xlabel('time (s)')
     ax.set_ylabel('amplitude')
@@ -1314,6 +1385,11 @@ if __name__ == "__main__":
                                          description = "Plot a waveform from an audio file")
     plotWaveform.add_argument("file",
                               help = "audio file to plot")
+
+    plotWaveform.add_argument("--show-slices",
+                              action = 'store_true',
+                              help = "show silence-based slicing")
+
     plotWaveform.set_defaults(func = run_plot_waveform)
 
     args = parser.parse_args()
