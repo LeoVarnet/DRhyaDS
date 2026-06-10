@@ -53,20 +53,101 @@ def f0M_from_signal(sig, sr):
     return (f0Mspec, freqs)
 
 #--------------------------------------------------------------------
+# silence-based slicing
+#--------------------------------------------------------------------
+
+def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin):
+    """
+        Slices sig into intonational groups based on silences. Each group is at least minGroupLenght long,
+        and groups are separated by silences that are at least minSilenceLenght long.
+        Groups begins and ends overlap with previous and following silence for a duration equal to the margin parameter.
+
+        Returns a list of (begin, end) indices of groups
+    """
+
+    margin = max(margin, minSilenceLength / 2)
+
+    # compare signal moving rms to global rms
+    globalRMS = np.sqrt(np.mean(sig*sig))
+    movingRMS = np.sqrt(smooth_avg(sig*sig, {"wlen": 0.08*sr}))
+    gate = movingRMS > 0.1*globalRMS
+
+    # only keep silences greater than minSilenceDuration, and make group at least minGroupDuration long
+    minSilenceDuration = 0.1
+    minGroupDuration = 2
+
+    runs = [list(g) for k, g in itertools.groupby(gate)]
+    groupGate = []
+    groupDuration = 0
+
+    for r in runs:
+        if r[0] == 1:
+            groupGate.extend(r)
+            groupDuration += len(r) / sr
+        elif groupDuration == 0:
+            groupGate.extend(r)
+        elif len(r) < minSilenceDuration * sr or groupDuration < minGroupDuration:
+            groupGate.extend([1]*len(r))
+            groupDuration += len(r) / sr
+        else:
+            groupGate.extend(r)
+            groupDuration = 0
+
+    # compute group begin/end indices
+    edges = [idx+1 for idx in range(0, len(groupGate)-1) if groupGate[idx] != groupGate[idx+1]]
+
+    if len(edges) == 0:
+        edges = [0, len(groupGate)]
+    else:
+        if groupGate[edges[0]] == 0:
+            # we start with a ones run, so add the first begin index
+            edges = [0, *edges]
+        if groupGate[edges[-1]] == 1:
+            # we finish with a ones run, so add the last end index
+            edges = [*edges, len(groupGate)]
+
+    # group edges by begin/end pairs
+    groupIndices = zip(*[iter(edges)]*2)
+
+    # extend groups a little bit to make sure they start and end inside silence
+    groupIndices = [(max(0, b - int(sr*margin)), min(len(sig), e + int(sr*margin))) for b, e in groupIndices]
+
+    return groupIndices
+
+
+def make_slices(path, sliceDuration = None, sliceOnSilence = False):
+
+    duration = librosa.get_duration(path = path)
+
+    if sliceDuration is None:
+        sliceDuration = duration
+
+    if not sliceOnSilence or sliceDuration is None:
+        numSlices = int(math.ceil(duration / sliceDuration))
+        slices = [(i*sliceDuration, min(duration, (i+1)*sliceDuration)) for i in range(numSlices)]
+    else:
+        sig, sr = librosa.load(path = path, sr = None)
+        slices = slice_on_silences(sig, sr, minSilenceLength = 0.1, minGroupLength = sliceDuration, margin = 0.01)
+        # convert to seconds
+        slices = [(b / sr, e / sr) for (b, e) in slices]
+
+    return slices
+
+#--------------------------------------------------------------------
 # Compute AMa and f0M spectra for a corpus
 #--------------------------------------------------------------------
 
-def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration):
+def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, windowing = False):
 
-    name = f"{recording}_{sliceIndex}" if duration > 0 else recording
+    name = f"{recording}_{sliceIndex}"
 
     sig, sr = librosa.load(path + '/' + recording,
                            sr=None,
                            offset = offset,
-                           duration = duration if duration > 0 else None)
+                           duration = duration)
 
     # windowing
-    if duration > 0:
+    if windowing:
         sig = np.multiply(sig,scipy.signal.windows.hann(len(sig)))
 
     # compute spectra.
@@ -108,20 +189,19 @@ def seconds_to_dhms(seconds):
 
     return days, hours, minutes, seconds
 
-
-def compute_spectra(corpusDir, sliceDuration = None, exclude_langs = []):
+def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, exclude_langs = []):
 
     result = dict()
     freqs = []
 
-    count = len(glob.glob("**/*.wav", root_dir=corpusDir, recursive=True))
-    index = 1
+    windowing = False if sliceOnSilence or sliceDuration is None else True
+    print(f"slicing: {'auto' if sliceOnSilence else 'fixed'}, min slice length: {sliceDuration}, windowing: {'on' if windowing else 'off'}")
 
     for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False and x not in exclude_langs]:
         print(f"Processing lang {lang}...", end = '', flush=True)
 
-        path = corpusDir + '/' + lang
-        files = glob.glob("*.wav", root_dir=path)
+        dirPath = corpusDir + '/' + lang
+        files = glob.glob("*.wav", root_dir=dirPath)
 
         # make slices and submit them for processing
         sliceCount = 0
@@ -129,17 +209,12 @@ def compute_spectra(corpusDir, sliceDuration = None, exclude_langs = []):
         futures = []
 
         for recording in files:
-            duration = librosa.get_duration(path = path + '/' + recording)
+            slices = make_slices(dirPath + '/' + recording, sliceDuration, sliceOnSilence)
+            sliceCount += len(slices)
 
-            numSlices = int(math.ceil(duration / sliceDuration)) if sliceDuration != None else 1
-            sliceCount += numSlices
-
-            for i in range(numSlices):
-                offset = i*sliceDuration if sliceDuration != None else 0
-                f = executor.submit(compute_spectra_from_slice, path, recording, i, offset, sliceDuration)
+            for i, (b, e) in enumerate(slices):
+                f = executor.submit(compute_spectra_from_slice, dirPath, recording, i, b, e - b, windowing)
                 futures.append(f)
-
-            index += 1
 
         print(f"submitted {sliceCount} slices");
 
@@ -172,33 +247,31 @@ def compute_spectra(corpusDir, sliceDuration = None, exclude_langs = []):
 
     return result
 
-
-def compute_spectra_for_single_file(path, sliceDuration = None, exclude_langs = []):
+def compute_spectra_for_single_file(path, sliceDuration = None, sliceOnSilence = False, exclude_langs = []):
 
     result = dict()
     freqs = []
 
     fileName = os.path.basename(path)
-    path = os.path.dirname(path)
+    dirPath = os.path.dirname(path)
+
+    windowing = False if sliceOnSilence or sliceDuration is None else True
+    print(f"slicing: {'auto' if sliceOnSilence else 'fixed'}, min slice length: {sliceDuration}, windowing: {'on' if windowing else 'off'}")
 
     print(f"Processing {fileName}...", end = '', flush=True)
 
-    # make slices and submit them for processing
-    sliceCount = 0
+    slices = make_slices(path, sliceDuration, sliceOnSilence)
+
+
+    # submit slices for processing
     executor = concurrent.futures.ThreadPoolExecutor(max_workers=8)
     futures = []
 
-    duration = librosa.get_duration(path = path + '/' + fileName)
-
-    numSlices = int(math.ceil(duration / sliceDuration)) if sliceDuration != None else 1
-    sliceCount += numSlices
-
-    for i in range(numSlices):
-        offset = i*sliceDuration if sliceDuration != None else 0
-        f = executor.submit(compute_spectra_from_slice, path, fileName, i, offset, sliceDuration)
+    for i, (b, e) in enumerate(slices):
+        f = executor.submit(compute_spectra_from_slice, dirPath, fileName, i, b, e - b, windowing)
         futures.append(f)
 
-    print(f"submitted {sliceCount} slices");
+    print(f"submitted {len(slices)} slices");
 
     # collect results in specDict
     resultIt = concurrent.futures.as_completed(futures)
@@ -216,9 +289,9 @@ def compute_spectra_for_single_file(path, sliceDuration = None, exclude_langs = 
             print(f"Warning: {name} ignored because it only has null samples")
 
         estSpeed = (index+1)/(time.time() - startTime)
-        days, hours, minutes, seconds = seconds_to_dhms((sliceCount - index - 1) / estSpeed)
+        days, hours, minutes, seconds = seconds_to_dhms((len(slices) - index - 1) / estSpeed)
 
-        print(f"[{index+1}/{sliceCount}] processed '{name}' (ETC={days}d{hours}h{minutes}m{seconds}s)")
+        print(f"[{index+1}/{len(slices)}] processed '{name}' (ETC={days}d{hours}h{minutes}m{seconds}s)")
 
     result['n/a'] = specDict
 
@@ -913,12 +986,12 @@ def run_compute_spectra(args):
     if os.path.isfile(args.input):
         # input is a single audio file
         print(f"Preprocessing single file {args.input}...")
-        corpus = compute_spectra_for_single_file(args.input, sliceDuration=args.slice)
+        corpus = compute_spectra_for_single_file(args.input, sliceDuration=args.slice, sliceOnSilence = args.slice_on_silence)
 
     elif os.path.isdir(args.input):
         # input is a corpus directory
         print("Preprocessing corpus...")
-        corpus = compute_spectra(args.input, sliceDuration=args.slice)
+        corpus = compute_spectra(args.input, sliceDuration=args.slice, sliceOnSilence = args.slice_on_silence)
 
     else:
         print(f"Error: couldn't find corpus {args.input}")
@@ -1205,62 +1278,6 @@ def run_list_slices(args):
         for name in lang.keys():
             print(name)
 
-def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin):
-    """
-        Slices sig into intonational groups based on silences. Each group is at least minGroupLenght long,
-        and groups are separated by silences that are at least minSilenceLenght long.
-        Groups begins and ends overlap with previous and following silence for a duration equal to the margin parameter.
-
-        Returns a list of (begin, end) indices of groups
-    """
-
-    margin = max(margin, minSilenceLength / 2)
-
-    # compare signal moving rms to global rms
-    globalRMS = np.sqrt(np.mean(sig*sig))
-    movingRMS = np.sqrt(smooth_avg(sig*sig, {"wlen": 0.08*sr}))
-    gate = movingRMS > 0.1*globalRMS
-
-    # only keep silences greater than minSilenceDuration, and make group at least minGroupDuration long
-    minSilenceDuration = 0.1
-    minGroupDuration = 2
-
-    runs = [list(g) for k, g in itertools.groupby(gate)]
-    groupGate = []
-    groupDuration = 0
-
-    for r in runs:
-        if r[0] == 1:
-            groupGate.extend(r)
-            groupDuration += len(r) / sr
-        elif groupDuration == 0:
-            groupGate.extend(r)
-        elif len(r) < minSilenceDuration * sr or groupDuration < minGroupDuration:
-            groupGate.extend([1]*len(r))
-            groupDuration += len(r) / sr
-        else:
-            groupGate.extend(r)
-            groupDuration = 0
-
-    # compute group begin/end indices
-    edges = [idx+1 for idx in range(0, len(groupGate)-1) if groupGate[idx] != groupGate[idx+1]]
-
-    if groupGate[edges[0]] == 0:
-        # we start with a ones run, so add the first begin index
-        edges = [0, *edges]
-    if groupGate[edges[-1]] == 1:
-        # we finish with a ones run, so add the last end index
-        edges = [*edges, len(groupGate)]
-
-    # group edges by begin/end pairs
-    groupIndices = zip(*[iter(edges)]*2)
-
-    # extend groups a little bit to make sure they start and end inside silence
-    groupIndices = [(max(0, b - int(sr*margin)), min(len(sig), e + int(sr*margin))) for b, e in groupIndices]
-
-    return groupIndices
-
-
 def run_plot_waveform(args):
     sig, sr = librosa.load(args.file, sr = None)
     time = np.arange(0, len(sig)) / sr
@@ -1269,14 +1286,15 @@ def run_plot_waveform(args):
     plt.margins(x=0)
 
     if args.show_slices:
-        groups = slice_on_silences(sig, sr, minSilenceLength = 0.1, minGroupLength = 2, margin = 0.05)
+        slices = make_slices(args.file, args.slice, args.slice_on_silence)
+        slices = [(int(b*sr), int(e*sr)) for b, e in slices]
 
         # construct 'gate' signal to show groups
-        gate  = [0] * groups[0][0]
-        for b, e in groups:
+        gate  = [0] * slices[0][0]
+        for b, e in slices:
             gate.extend([0] * (b - len(gate)))
             gate.extend([1] * (e - b))
-        gate.extend([0]*(groups[-1][1] - len(gate)))
+        gate.extend([0]*(slices[-1][1] - len(gate)))
 
         plt.plot(time, gate, color='green')
 
@@ -1302,9 +1320,13 @@ if __name__ == "__main__":
                                       help = "corpus directory or single wav file")
 
     computeSpectraParser.add_argument("--slice",
-                                      default = 4,
+                                      default = None,
                                       type = float,
-                                      help = "slice length, in seconds (default = 4s). Input recordings will be divided into slices of that length, and each slice is used to produce an AMa and f0M spectrum.")
+                                      help = "slice length, in seconds. Input recordings will be divided into slices of that length, and each slice is windowed and used to produce an AMa and f0M spectrum.")
+
+    computeSpectraParser.add_argument("--slice-on-silence",
+                                      action='store_true',
+                                      help = "Automatically slice recordings based on silences. In this case, --slice controls the minimum duration of slices, and slices are not windowed.")
     computeSpectraParser.set_defaults(func = run_compute_spectra)
 
     # find-peaks command
@@ -1388,7 +1410,16 @@ if __name__ == "__main__":
 
     plotWaveform.add_argument("--show-slices",
                               action = 'store_true',
-                              help = "show silence-based slicing")
+                              help = "show the result of slicing, as it would be applied in compute-spectra")
+
+    plotWaveform.add_argument("--slice",
+                                      default = None,
+                                      type = float,
+                                      help = "slice length, in seconds.")
+
+    plotWaveform.add_argument("--slice-on-silence",
+                                      action='store_true',
+                                      help = "Automatically slice recordings based on silences. In this case, --slice controls the minimum duration of slices.")
 
     plotWaveform.set_defaults(func = run_plot_waveform)
 
