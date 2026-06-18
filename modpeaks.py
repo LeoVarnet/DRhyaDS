@@ -72,9 +72,7 @@ def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin):
     movingRMS = np.sqrt(smooth_avg(sig*sig, {"wlen": 0.08*sr}))
     gate = movingRMS > 0.1*globalRMS
 
-    # only keep silences greater than minSilenceDuration, and make group at least minGroupDuration long
-    minSilenceDuration = 0.1
-    minGroupDuration = 2
+    # only keep silences greater than minSilenceLength, and make group at least minGroupLength long
 
     runs = [list(g) for k, g in itertools.groupby(gate)]
     groupGate = []
@@ -86,7 +84,7 @@ def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin):
             groupDuration += len(r) / sr
         elif groupDuration == 0:
             groupGate.extend(r)
-        elif len(r) < minSilenceDuration * sr or groupDuration < minGroupDuration:
+        elif len(r) < minSilenceLength * sr or groupDuration < minGroupLength:
             groupGate.extend([1]*len(r))
             groupDuration += len(r) / sr
         else:
@@ -1188,7 +1186,7 @@ def reconstruct_from_cwt(cwtData, scales):
 
     return r
 
-def run_debug_plot_cwt(args):
+def run_plot_cwt(args):
     corpus = load_spectra(args.spectra)
 
     freqs = corpus['freqs']
@@ -1216,36 +1214,19 @@ def run_debug_plot_cwt(args):
     }
     locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, cwtParams)
 
-    print("freqs:")
-    print(freqs[locs])
-    print("peaks:")
-    print(peaks)
+    print(f"freqs: {freqs[locs]}")
+    print(f"peaks: {peaks}")
 
     fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(10, 10))
     peak_colors=['red', 'green', 'blue']
 
-
-    print("peak_scale_indices:")
-    print(peak_scale_indices)
-
-    # show spectrum and reconstructed signal with only coeffs corresponding to selected ridges
-    for i, scaleIndex in enumerate(peak_scale_indices):
-
-        ridgeStart = np.min(ridge_lines[i][0])
-        ridgeEnd = np.max(ridge_lines[i][0])
-
-        peakCoeffs = cwtData[ridgeStart:ridgeEnd]
-        peakScales = scales[ridgeStart:ridgeEnd]
-
-        r = reconstruct_from_cwt(peakCoeffs, peakScales)
-        ax0.plot(freqs, r, color = peak_colors[i])
-
+    # show spectrum
     ax0.plot(freqs, s)
     ax0.scatter(freqs[locs], peaks, marker=7, c=peak_colors)
 
     ax0.set_xscale('log')
     ax0.xaxis.set_major_locator(ticker.LogLocator(base=10))
-    ax0.set_xlabel('Freqency (Hz)')
+    ax0.set_xlabel('Frequency (Hz)')
     ax0.set_ylabel('Amplitude (dB)')
 
     # show ridge lines
@@ -1259,7 +1240,7 @@ def run_debug_plot_cwt(args):
 
     ax1.scatter(freqs[locs], peak_scale_indices, marker=7, c=peak_colors)
     ax1.set_xscale('log')
-    ax1.set_xlabel('Freqency (Hz)')
+    ax1.set_xlabel('Frequency (Hz)')
     ax1.set_ylabel('Wavelet Scale')
 
     # align subfigures x axis
@@ -1289,14 +1270,16 @@ def run_plot_waveform(args):
         slices = make_slices(args.file, args.slice, args.slice_on_silence)
         slices = [(int(b*sr), int(e*sr)) for b, e in slices]
 
+        print(slices)
         # construct 'gate' signal to show groups
         gate  = [0] * slices[0][0]
         for b, e in slices:
             gate.extend([0] * (b - len(gate)))
             gate.extend([1] * (e - b))
-        gate.extend([0]*(slices[-1][1] - len(gate)))
+        gate.extend([0]*(len(time) - len(gate)))
 
         plt.plot(time, gate, color='green')
+
 
     ax = plt.gca()
     ax.set_xlabel('time (s)')
@@ -1390,7 +1373,7 @@ if __name__ == "__main__":
     listSlicesParser.set_defaults(func = run_list_slices)
 
     # debug-plot-cwt
-    debugPlotCWTParser = subparsers.add_parser("debug-plot-cwt",
+    debugPlotCWTParser = subparsers.add_parser("plot-cwt",
                                                description = "Produces a debug plot of the CWT method showing how it selects peaks in the wavelet spectrogram")
     debugPlotCWTParser.add_argument("--name",
                                     required = True,
@@ -1399,7 +1382,7 @@ if __name__ == "__main__":
     debugPlotCWTParser.add_argument("spectra",
                                     help = "spectra file, as produced by the compute-spectra command")
 
-    debugPlotCWTParser.set_defaults(func = run_debug_plot_cwt)
+    debugPlotCWTParser.set_defaults(func = run_plot_cwt)
 
 
     # plot waveform
