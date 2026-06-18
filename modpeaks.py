@@ -430,6 +430,31 @@ def find_peaks_asd(s, options):
 
     return locs, peaks
 
+def find_peaks_sda(s, options):
+    """
+        Select peaks based on the signed distance from average of neighbors
+        (Palshikar, 2009)
+    """
+    wlen = options["wlen"]
+
+    locs, _ = scipy.signal.find_peaks(s)
+
+    sda = np.empty((len(locs)))
+
+    for i, loc in enumerate(locs):
+        start = max(0, loc - int(wlen/2))
+        end = min(loc + int(wlen/2) + 1, len(s))
+        w = s[start:end]
+        p = s[loc]
+        sda[i] = p - np.mean(w)
+
+    sortIdx = np.flip(np.argsort(sda))
+
+    locs = locs[sortIdx][0:3]
+    peaks = s[locs]
+
+    return locs, peaks
+
 def find_peaks_masdlr(s, options):
     """
         Select peaks based on the average of the max signed distances to peak on its left and right
@@ -450,31 +475,6 @@ def find_peaks_masdlr(s, options):
         masd[i] = 0.5*(np.max(p - left) + np.max(p - right))
 
     sortIdx = np.flip(np.argsort(masd))
-
-    locs = locs[sortIdx][0:3]
-    peaks = s[locs]
-
-    return locs, peaks
-
-def find_peaks_sda(s, options):
-    """
-        Select peaks based on the signed distance from average of neighbors
-        (Palshikar, 2009)
-    """
-    wlen = options["wlen"]
-
-    locs, _ = scipy.signal.find_peaks(s)
-
-    sda = np.empty((len(locs)))
-
-    for i, loc in enumerate(locs):
-        start = max(0, loc - int(wlen/2))
-        end = min(loc + int(wlen/2) + 1, len(s))
-        w = s[start:end]
-        p = s[loc]
-        sda[i] = p - np.mean(w)
-
-    sortIdx = np.flip(np.argsort(sda))
 
     locs = locs[sortIdx][0:3]
     peaks = s[locs]
@@ -1008,7 +1008,7 @@ def load_spectra(path):
     print("ok")
     return corpus
 
-def run_find_peaks(args):
+def run_store_peaks(args):
     corpus = load_spectra(args.spectra)
 
     corpusWithPeaks = find_peaks_from_corpus(corpus, defaultMethods)
@@ -1087,6 +1087,10 @@ def run_plot_peaks(args):
 def run_plot_histograms(args):
 
     corpus = load_spectra(args.spectra)
+
+    if args.lang == None and args.method == None:
+        print("error: you must use at least one of --lang or --method arguments.")
+        exit(-1)
 
     # prepare subplots
 
@@ -1272,11 +1276,18 @@ def run_plot_waveform(args):
 
         print(slices)
         # construct 'gate' signal to show groups
-        gate  = [0] * slices[0][0]
-        for b, e in slices:
-            gate.extend([0] * (b - len(gate)))
-            gate.extend([1] * (e - b))
-        gate.extend([0]*(len(time) - len(gate)))
+
+        if args.slice_on_silence:
+            gate = [0] * slices[0][0]
+            for b, e in slices:
+                gate.extend([0] * (b - len(gate)))
+                gate.extend([1] * (e - b))
+            gate.extend([0]*(len(time) - len(gate)))
+        else:
+            gate = []
+            for b, e in slices:
+                gate.extend([1] * (e - b - 1))
+                gate.extend([0])
 
         plt.plot(time, gate, color='green')
 
@@ -1311,18 +1322,6 @@ if __name__ == "__main__":
                                       action='store_true',
                                       help = "Automatically slice recordings based on silences. In this case, --slice controls the minimum duration of slices, and slices are not windowed.")
     computeSpectraParser.set_defaults(func = run_compute_spectra)
-
-    # find-peaks command
-    findPeaksParser = subparsers.add_parser("find-peaks",
-                                            description = "Find peaks in AMa and f0M spectra using a collection of peak-finding methods")
-    findPeaksParser.add_argument("--out",
-                                 required = True,
-                                 help = "output json file containing the spectra and peaks")
-
-    findPeaksParser.add_argument("spectra",
-                                 help = "input spectra file, as produced by the compute-spectra command")
-
-    findPeaksParser.set_defaults(func = run_find_peaks)
 
     # plot-peaks command
     plotSpectraParser = subparsers.add_parser("plot-peaks",
@@ -1365,14 +1364,7 @@ if __name__ == "__main__":
 
     plotHistParser.set_defaults(func = run_plot_histograms)
 
-    # list slice names
-    listSlicesParser = subparsers.add_parser("list-slices",
-                                             description = "List the names of the slices in a spectra file produced by the compute-spectra command")
-    listSlicesParser.add_argument("spectra",
-                                  help = "spectra file")
-    listSlicesParser.set_defaults(func = run_list_slices)
-
-    # debug-plot-cwt
+    # plot-cwt
     debugPlotCWTParser = subparsers.add_parser("plot-cwt",
                                                description = "Produces a debug plot of the CWT method showing how it selects peaks in the wavelet spectrogram")
     debugPlotCWTParser.add_argument("--name",
@@ -1383,6 +1375,13 @@ if __name__ == "__main__":
                                     help = "spectra file, as produced by the compute-spectra command")
 
     debugPlotCWTParser.set_defaults(func = run_plot_cwt)
+
+    # list slice names
+    listSlicesParser = subparsers.add_parser("list-slices",
+                                             description = "List the names of the slices in a spectra file produced by the compute-spectra command")
+    listSlicesParser.add_argument("spectra",
+                                  help = "spectra file")
+    listSlicesParser.set_defaults(func = run_list_slices)
 
 
     # plot waveform
@@ -1405,6 +1404,19 @@ if __name__ == "__main__":
                                       help = "Automatically slice recordings based on silences. In this case, --slice controls the minimum duration of slices.")
 
     plotWaveform.set_defaults(func = run_plot_waveform)
+
+    # store-peaks command
+    findPeaksParser = subparsers.add_parser("store-peaks",
+                                            description = "Find peaks in AMa and f0M spectra using a collection of peak-finding methods and store them in a JSON file for later processing")
+    findPeaksParser.add_argument("--out",
+                                 required = True,
+                                 help = "output json file containing the spectra and peaks")
+
+    findPeaksParser.add_argument("spectra",
+                                 help = "input spectra file, as produced by the compute-spectra command")
+
+    findPeaksParser.set_defaults(func = run_store_peaks)
+
 
     args = parser.parse_args()
     args.func(args)
