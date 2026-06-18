@@ -12,6 +12,7 @@ The `modpeaks.py` script exposes several commands to compute the AMa and f0M spe
 	- Go to the repository: `cd path/to/DRhyaDS`
 	- Install the required dependencies: `python -m pip install -r requirements.txt`
 
+TODO: explain how/where to get the Corpora
 
 ## Reproducing the Figures
 
@@ -25,12 +26,12 @@ To use the script you must first activate the python environment. On the termina
 To compute the AMa and f0M spectra of a corpus, run the following command:
 
 ```
-python modpeaks.py compute-spectra path/to/corpus --out spectra.json
+python modpeaks.py compute-spectra --out spectra.json [--slice N] [--slice-on-silence] corpus 
 ```
 
-The corpus can either be a single `.wav` file, or a folder with one sub-folder per language, each containing a number of `.wav` files. Each `.wav` file in the corpus is used to generate an AMa and an f0M spectrum. The result is stored in `spectra.json`. 
+`corpus` is a path to the corpus to process. The corpus can either be a single `.wav` file, or a folder with one sub-folder per language, each containing a number of `.wav` files. The result is stored in `spectra.json`.
 
-If recordings are long, you can slice them by passing the additional `--slice N` argument. This will split each recording into slices of `N` seconds, window them with a Hann window, and compute an AMa and an f0M spectrum for each separate slice. 
+By default each `.wav` file in the corpus is used to generate an AMa and an f0M spectrum. If recordings are long, you can slice them by passing the additional `--slice N` argument. This will split each recording into slices of `N` seconds, window them with a Hann window, and compute an AMa and an f0M spectrum for each separate slice. 
 
 You can additionally pass the `--slice-on-silence` flag, in which case the script will split recordings in slices of at least `N` seconds, that start and end in silence (it will also eliminate slices that are entirely quiet). In this case slices are not windowed before compute their modulation spectra.
 
