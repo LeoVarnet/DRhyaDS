@@ -19,7 +19,7 @@ TODO: explain how/where to get the Corpora
 TODO: review once we know exactly which figure we use and how they're named	
 ## Usage
 
-To use the script you must first activate the python environment. On the terminal, run `source path/to/env/myenv/bin/activate` (on Linux and macOS) or `path_to_env\Scripts\activate` (on Windows).
+To use the script you must first activate the python environment. On the terminal, run `source path_to_env/myenv/bin/activate` (on Linux and macOS) or `path_to_env\Scripts\activate` (on Windows).
 
 ### Computing AMa and f0M spectra
 
