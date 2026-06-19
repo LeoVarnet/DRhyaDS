@@ -7,8 +7,8 @@ The `modpeaks.py` script exposes several commands to compute the AMa and f0M spe
 
 - Clone the repository: `git clone https://github.com/LeoVarnet/DRhyaDS.git`
 - Setup the python environment: 
-	- Create a new environment: `python -m venv path/to/env`
-	- Activate the environment: `source path/to/env/bin/activate` (on Linux and macOS) or `path/to/env/bin/activate` (on Windows)
+	- Create a new environment: `python -m venv path_to_env`
+	- Activate the environment: `source path/to/env/bin/activate` (on Linux and macOS) or `path_to_env\Scripts\activate` (on Windows)
 	- Go to the repository: `cd path/to/DRhyaDS`
 	- Install the required dependencies: `python -m pip install -r requirements.txt`
 
@@ -19,7 +19,7 @@ TODO: explain how/where to get the Corpora
 TODO: review once we know exactly which figure we use and how they're named	
 ## Usage
 
-To use the script you must first activate the python environment. On the terminal, run `source path/to/env/myenv/bin/activate` (on Linux and macOS) or `path/to/env/scripts/activate` (on Windows).
+To use the script you must first activate the python environment. On the terminal, run `source path/to/env/myenv/bin/activate` (on Linux and macOS) or `path_to_env\Scripts\activate` (on Windows).
 
 ### Computing AMa and f0M spectra
 
