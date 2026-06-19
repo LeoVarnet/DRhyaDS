@@ -9,7 +9,7 @@ The `modpeaks.py` script exposes several commands to compute the AMa and f0M spe
 - Setup the python environment: 
 	- Create a new environment: `python -m venv path_to_env`
 	- Activate the environment: `source path/to/env/bin/activate` (on Linux and macOS) or `path_to_env\Scripts\activate` (on Windows)
-	- Go to the repository: `cd path/to/DRhyaDS`
+	- Go to the repository: `cd path_to_DRhyaDS`
 	- Install the required dependencies: `python -m pip install -r requirements.txt`
 
 TODO: explain how/where to get the Corpora
