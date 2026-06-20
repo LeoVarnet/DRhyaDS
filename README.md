@@ -3,11 +3,19 @@
 
 The `modpeaks.py` script exposes several commands to compute the AMa and f0M spectra over a multi-lingual corpus and find peaks in those spectra using a collection of peak-finding methods.
 
+## Requirements
+
+The script and its dependencies require Python 3.14. To check your version of Python, type:
+
+```
+python --version
+```
+
 ## Installation
 
 - Clone the repository: `git clone https://github.com/LeoVarnet/DRhyaDS.git`
 - Setup the python environment: 
-	- Create a new environment: `python -m venv path_to_env`
+	- Create a new environment: `python3.14 -m venv path_to_env`
 	- Activate the environment: `source path/to/env/bin/activate` (on Linux and macOS) or `path_to_env\Scripts\activate` (on Windows)
 	- Go to the repository: `cd path_to_DRhyaDS`
 	- Install the required dependencies: `python -m pip install -r requirements.txt`
