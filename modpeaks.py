@@ -1,4 +1,5 @@
 import os
+import sys
 import glob
 import argparse
 import math
@@ -996,6 +997,9 @@ def run_compute_spectra(args):
         exit(-1)
 
     print("ok")
+
+    corpus.update({"argv": sys.argv })
+
     print(f"Writing spectra to {args.out}...", end='', flush=True)
     with open(args.out, 'w') as f:
         json.dump(corpus, f, cls=NumpyEncoder)
@@ -1258,6 +1262,9 @@ def run_plot_cwt(args):
 
 def run_list_slices(args):
     corpus = load_spectra(args.spectra)
+
+    if 'argv' in corpus:
+        print('command: ' + ' '.join(corpus['argv']))
 
     for lang in corpus['langs'].values():
         for name in lang.keys():
