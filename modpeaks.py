@@ -139,7 +139,7 @@ def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, wi
 
     name = f"{recording}_{sliceIndex}"
 
-    sig, sr = librosa.load(path + '/' + recording,
+    sig, sr = librosa.load(os.path.join(path, recording),
                            sr=None,
                            offset = offset,
                            duration = duration)
@@ -198,7 +198,7 @@ def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, exc
     for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False and x not in exclude_langs]:
         print(f"Processing lang {lang}...", end = '', flush=True)
 
-        dirPath = corpusDir + '/' + lang
+        dirPath = os.path.join(corpusDir, lang)
         files = glob.glob("*.wav", root_dir=dirPath)
 
         # make slices and submit them for processing
@@ -207,7 +207,7 @@ def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, exc
         futures = []
 
         for recording in files:
-            slices = make_slices(dirPath + '/' + recording, sliceDuration, sliceOnSilence)
+            slices = make_slices(os.path.join(dirPath, recording), sliceDuration, sliceOnSilence)
             sliceCount += len(slices)
 
             for i, (b, e) in enumerate(slices):
