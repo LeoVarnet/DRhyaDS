@@ -1047,9 +1047,7 @@ def run_plot_peaks(args):
                     filtered = scipy.signal.sosfiltfilt(sos, logSpec)
                     ax.plot(freqs, filtered, ls='--', color='green')
 
-                ax.vlines(freqs[locs], np.min(logSpec), np.max(logSpec), linestyles='dashed', colors='red')
-                ax.scatter(freqs[locs], [np.max(logSpec)]*len(peakValues), marker=7, c='red')
-                # ax.scatter(freqs[locs], peakValues, marker=7, c='red')
+                ax.scatter(freqs[locs], [np.max(logSpec)]*len(peakValues), marker=7, c='red', s=80)
                 ax.set_xscale('log')
                 ax.set_xlabel('frequency (Hz)')
                 ax.set_ylabel('amplitude (dB)')
