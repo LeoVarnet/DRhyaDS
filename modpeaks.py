@@ -751,38 +751,6 @@ def find_peaks_from_corpus(corpus, methods):
     return corpus
 
 #----------------------------------------------------------------------------------------------------
-# Plotting functions
-#----------------------------------------------------------------------------------------------------
-
-def plot_peaks_on_spectrum(title, freqs, obj):
-
-    spectrum = obj['spectrum']
-    peaks = obj['peaks']
-    logSpec = 10*np.log10(spectrum)
-
-    fig, axs = plt.subplots(len(peaks), 1, figsize=(10, 10), layout="constrained")
-    if len(peaks) == 1:
-        axs = [axs]
-
-    for line, (methodName, methodPeaks) in enumerate(peaks.items()):
-
-        locs = methodPeaks['locs']
-        peakValues = methodPeaks['peaks']
-
-        ax = axs[line]
-
-        ax.plot(freqs, logSpec)
-
-        if 'baseline' in methodPeaks:
-            ax.plot(freqs, methodPeaks['baseline'], ls='--')
-
-        ax.scatter(freqs[locs], peakValues, marker=7, c='red')
-        ax.set_xscale('log')
-        ax.set_title(methodName)
-
-    fig.suptitle(title);
-
-#----------------------------------------------------------------------------------------------------
 # wip: sanity check plot
 #----------------------------------------------------------------------------------------------------
 
@@ -1079,7 +1047,9 @@ def run_plot_peaks(args):
                     filtered = scipy.signal.sosfiltfilt(sos, logSpec)
                     ax.plot(freqs, filtered, ls='--', color='green')
 
-                ax.scatter(freqs[locs], peakValues, marker=7, c='red')
+                ax.vlines(freqs[locs], np.min(logSpec), np.max(logSpec), linestyles='dashed', colors='red')
+                ax.scatter(freqs[locs], [np.max(logSpec)]*len(peakValues), marker=7, c='red')
+                # ax.scatter(freqs[locs], peakValues, marker=7, c='red')
                 ax.set_xscale('log')
                 ax.set_xlabel('frequency (Hz)')
                 ax.set_ylabel('amplitude (dB)')
