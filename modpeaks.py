@@ -588,20 +588,19 @@ def find_peaks_cwt(s, options):
     wmax = options["wmax"]
 
     # a scale of 1 corresponds to a peak width of 2 (mexhat has zero crossings at -1 and 1)
-    widths = np.arange(wmin, wmax)
-    scales = widths/2
+    scales = np.arange(wmin, wmax)
 
     # pad signal to avoid edge effects and compute CWT
     padWidth = 16 * np.ceil(np.max(scales)).astype('int')
     paddedSig = pywt.pad(s, padWidth, 'constant')
 
-    paddedCWTData = _cwt(paddedSig, _ricker, widths)
+    paddedCWTData = _cwt(paddedSig, _ricker, scales)
 
     cwtData = paddedCWTData[:, padWidth:-padWidth]
 
     # extract ridge lines
-    max_distances = widths / 4
-    gap_thresh = np.ceil(widths[0])
+    max_distances = scales / 4
+    gap_thresh = np.ceil(scales[0])
     ridge_lines = _identify_ridge_lines(cwtData, max_distances, gap_thresh)
 
     #   Ridge lines are (from _peak_finding.py):
@@ -828,7 +827,7 @@ defaultMethods = {
             find_peaks_cwt,
             {
                 "wmin": 1,
-                "wmax": 40,
+                "wmax": 20,
 #                "peak_estimate": "centroid"
             }
         ]
