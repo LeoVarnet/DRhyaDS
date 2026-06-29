@@ -23,30 +23,30 @@ import itertools
 # pyTMST helpers
 #--------------------------------------------------------------------
 
-def avg_AMa_from_signal(sig, sr, window=None):
-    AMspec, fc, freqs, step = AMa_spectrum(sig, sr, window=window)
-    avgAMa = np.mean(AMspec, 1)
 
-    # We're only interested in the lower part of the spectrum, so trim all freq bins > 100Hz
-    nonzero = np.nonzero(freqs > 100)
-    if len(nonzero[0]) != 0:
-        cutoff = np.nonzero(freqs > 100)[0][0]
-        freqs = freqs[:cutoff]
-        avgAMa = avgAMa[:cutoff]
+def avg_AMa_from_signal(sig, sr, window=None):
+    #NOTE: default mfmin/mfmax/modbank_Nmod are 0.5, 200, 200
+    # we want to extend the frequency scale to the left and right, keeping the same step,
+    # so that when we trim our frequency scale (and spectras) we get what would be computed
+    # by pyTMST with default values
+    padN = 60
+    mfmin = np.power(10, (np.log10(0.5) - padN*(np.log10(200) - np.log10(0.5))/200))
+    mfmax = np.power(10, (np.log10(200) + padN*(np.log10(200) - np.log10(0.5))/200))
+    N = 200 + 2*padN
+
+    AMspec, fc, freqs, step = AMa_spectrum(sig, sr, mfmin=mfmin, mfmax=mfmax, modbank_Nmod = N, window=window)
+    avgAMa = np.mean(AMspec, 1)
 
     return (avgAMa, freqs)
 
 def f0M_from_signal(sig, sr):
+    padN = 60
+    mfmin = np.power(10, (np.log10(0.5) - padN*(np.log10(200) - np.log10(0.5))/200))
+    mfmax = np.power(10, (np.log10(200) + padN*(np.log10(200) - np.log10(0.5))/200))
+    N = 200 + 2*padN
 
     try:
-        f0Mspec, freqs, _ = f0M_spectrum(sig, sr)
-
-        # We're only interested in the lower part of the spectrum, so trim all freq bins > 100Hz
-        nonzero = np.nonzero(freqs > 100)
-        if len(nonzero[0]) != 0:
-            cutoff = np.nonzero(freqs > 100)[0][0]
-            freqs = freqs[:cutoff]
-            f0Mspec = f0Mspec[:cutoff]
+        f0Mspec, freqs, _ = f0M_spectrum(sig, sr,  mfmin=mfmin, mfmax=mfmax, modbank_Nmod = N)
 
     except IndexError:
         f0Mspec = []
@@ -379,14 +379,15 @@ def baseline_remove_smoothed_local_minima(s, options):
 # Peak selection methods
 #----------------------------------------------------------------------------------------------------
 
-def find_peaks_scipy(s, options, maxPeakCount):
+def find_peaks_scipy(s, freqs, options, fminIndex, fmaxIndex, maxPeakCount):
     """
         Select peaks based on height, width, or prominence, as computed by scipy.signal.find_peaks
     """
 
     wlen = options["wlen"]
 
-    locs, prop = scipy.signal.find_peaks(s, height=0, width=0, prominence=0, wlen=wlen)
+    locs, prop = scipy.signal.find_peaks(s[fminIndex:fmaxIndex], height=0, width=0, prominence=0, wlen=wlen)
+    locs += fminIndex
 
     peaks = prop['peak_heights']
     prominences = prop['prominences']
@@ -407,14 +408,15 @@ def find_peaks_scipy(s, options, maxPeakCount):
 
     return locs, peaks
 
-def find_peaks_asd(s, options, maxPeakCount):
+def find_peaks_asd(s, freqs, options, fminIndex, fmaxIndex, maxPeakCount):
     """
         Select peaks based on the average of the signed distance to peak in a given window
         (Palshikar, 2009)
     """
     wlen = options["wlen"]
 
-    locs, _ = scipy.signal.find_peaks(s)
+    s = s[fminIndex:fmaxIndex]
+    locs, _ = scipy.signal.find_peaks()
 
     asd = np.empty((len(locs)))
 
@@ -430,15 +432,18 @@ def find_peaks_asd(s, options, maxPeakCount):
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
+    locs += fminIndex
+
     return locs, peaks
 
-def find_peaks_sda(s, options, maxPeakCount):
+def find_peaks_sda(s, freqs, options, fminIndex, fmaxIndex, maxPeakCount):
     """
         Select peaks based on the signed distance from average of neighbors
         (Palshikar, 2009)
     """
     wlen = options["wlen"]
 
+    s = s[fminIndex:fmaxIndex]
     locs, _ = scipy.signal.find_peaks(s)
 
     sda = np.empty((len(locs)))
@@ -455,15 +460,17 @@ def find_peaks_sda(s, options, maxPeakCount):
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
+    locs += fminIndex
     return locs, peaks
 
-def find_peaks_masdlr(s, options, maxPeakCount):
+def find_peaks_masdlr(s, freqs, options, fminIndex, fmaxIndex, maxPeakCount):
     """
         Select peaks based on the average of the max signed distances to peak on its left and right
         (Palshikar, 2009)
     """
     wlen = options["wlen"]
 
+    s = s[fminIndex:fmaxIndex]
     locs, _ = scipy.signal.find_peaks(s)
 
     masd = np.empty((len(locs)))
@@ -481,15 +488,17 @@ def find_peaks_masdlr(s, options, maxPeakCount):
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
+    locs += fminIndex
     return locs, peaks
 
-def find_peaks_entropy(s, options, maxPeakCount):
+def find_peaks_entropy(s, freqs, options, fminIndex, fmaxIndex, maxPeakCount):
     """
         Select peaks based on the difference between the entropy computed with and without the central peak
         (Palshikar, 2009)
     """
     wlen = options["wlen"]
 
+    s = s[fminIndex:fmaxIndex]
     locs, _ = scipy.signal.find_peaks(s)
 
     # filter out locs for which we don't have enough neighbours
@@ -517,14 +526,16 @@ def find_peaks_entropy(s, options, maxPeakCount):
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
+    locs += fminIndex
     return locs, peaks
 
-def find_peaks_stddev(s, options, maxPeakCount):
+def find_peaks_stddev(s, freqs, options, fminIndex, fmaxIndex, maxPeakCount):
     """
         Select peaks based on peak's number of standard deviations from the mean
     """
     wlen = options["wlen"]
 
+    s = s[fminIndex:fmaxIndex]
     locs, _ = scipy.signal.find_peaks(s)
 
     # filter out locs for which we don't have enough neighbours
@@ -546,9 +557,10 @@ def find_peaks_stddev(s, options, maxPeakCount):
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
+    locs += fminIndex
     return locs, peaks
 
-def find_peaks_iwv(s, options, maxPeakCount):
+def find_peaks_iwv(s, freqs, options, fminIndex, fmaxIndex, maxPeakCount):
     """
         Select peaks based on intensity weighted variance
         (Jarman et al., 2003)
@@ -558,6 +570,7 @@ def find_peaks_iwv(s, options, maxPeakCount):
     if wlen % 2 == 0:
         wlen += 1
 
+    s = s[fminIndex:fmaxIndex]
     locs, _ = scipy.signal.find_peaks(s)
 
     # filter out locs for which we don't have enough neighbours
@@ -579,25 +592,21 @@ def find_peaks_iwv(s, options, maxPeakCount):
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
+    locs += fminIndex
     return locs, peaks
 
 
 # Continuous Wavelet Transform Peak selection
 
-def find_peaks_cwt(s, options, maxPeakCount):
+def find_peaks_cwt(s, freqs, options, fminIndex, fmaxIndex, maxPeakCount):
     wmin = options["wmin"]
     wmax = options["wmax"]
 
     # a scale of 1 corresponds to a peak width of 2 (mexhat has zero crossings at -1 and 1)
     scales = np.arange(wmin, wmax)
 
-    # pad signal to avoid edge effects and compute CWT
-    padWidth = 32 * np.ceil(np.max(scales)).astype('int')
-    paddedSig = pywt.pad(s, padWidth, 'constant')
-
-    paddedCWTData = _cwt(paddedSig, _ricker, scales)
-
-    cwtData = paddedCWTData[:, padWidth:-padWidth]
+    cwtData = _cwt(s, _ricker, scales)
+    cwtData = cwtData[:, fminIndex:fmaxIndex]
 
     # extract ridge lines
     max_distances = scales / 4
@@ -668,6 +677,8 @@ def find_peaks_cwt(s, options, maxPeakCount):
     else:
         raise Exception("error: in find_peaks_cwt \"peak_estimate\" option must be \"fine\", \"centroid\", or None.")
 
+    locs += fminIndex
+
     # now sort by peak location
     sortIdx = np.argsort(locs)
 
@@ -682,9 +693,17 @@ def find_peaks_cwt(s, options, maxPeakCount):
 # Find peaks in corpus' spectra using a set of methods
 #----------------------------------------------------------------------------------------------------
 
+def get_freq_bounds_indices(freqs, fmin, fmax):
+    start, stop = np.argmax(freqs >= fmin), np.argmax(freqs > fmax)
+    if stop == 0:
+        stop = len(freqs)-1
+    return start, stop
+
 def find_peaks_for_spectrum(freqs,
                             spectrum,
                             method,
+                            fminIndex,
+                            fmaxIndex,
                             maxPeakCount):
 
     find_peaks = method["selection"][0]
@@ -718,7 +737,7 @@ def find_peaks_for_spectrum(freqs,
         baseline = tmp - s
 
     # peak selection
-    locs, peaks, *rest = find_peaks(s, find_options, maxPeakCount)
+    locs, peaks, *rest = find_peaks(s, freqs, find_options, fminIndex, fmaxIndex, maxPeakCount)
 
     # re-adjust peaks on raw signal
     peaks = peaks - s[locs] + raw[locs] if len(locs) else []
@@ -739,6 +758,8 @@ def find_peaks_from_corpus(corpus, methods, maxPeakCount):
     freqs = corpus["freqs"]
     langs = corpus["langs"]
 
+    fminIndex, fmaxIndex = get_freq_bounds_indices(freqs, 0.5, 100)
+
     for lang in langs.values():
         for rec in lang.values():
             # compute AMa peaks
@@ -747,7 +768,7 @@ def find_peaks_from_corpus(corpus, methods, maxPeakCount):
                 AMaPeaks = dict()
 
                 for method_name, method in methods.items():
-                    peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], method, maxPeakCount)
+                    peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], method, fminIndex, fmaxIndex, maxPeakCount)
                     AMaPeaks.update({method_name: peak_data})
 
                 AMa['peaks'] = AMaPeaks
@@ -758,7 +779,7 @@ def find_peaks_from_corpus(corpus, methods, maxPeakCount):
                 f0MPeaks = dict()
 
                 for method_name, method in methods.items():
-                    peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], method, maxPeakCount)
+                    peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], method, fminIndex, fmaxIndex, maxPeakCount)
                     f0MPeaks.update({method_name: peak_data})
 
                 f0M['peaks'] = f0MPeaks
@@ -973,6 +994,7 @@ def run_plot_peaks(args):
     corpus = load_spectra(args.spectra)
 
     freqs = corpus['freqs']
+    fminIndex, fmaxIndex = get_freq_bounds_indices(freqs, 0.5, 100)
 
     rec = None
     for lang in corpus['langs'].values():
@@ -1005,25 +1027,31 @@ def run_plot_peaks(args):
         for specIndex, specKind in enumerate(spectraKinds):
             if specKind in rec:
                 spectrum = rec[specKind]['spectrum']
-                peaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
+                peaks = find_peaks_for_spectrum(freqs, spectrum, method, fminIndex, fmaxIndex, args.peak_count)
 
-                ax = axs[methodIndex][specIndex]
+                print(f"len spectrum: {len(spectrum)}")
+                print(f"len freqs: {len(freqs)}")
 
-                logSpec = 10*np.log10(spectrum)
+
+                trimedFreqs = freqs[fminIndex:fmaxIndex]
+                logSpec = 10*np.log10(spectrum[fminIndex:fmaxIndex])
+
                 locs = peaks['locs']
                 peakValues = peaks['peaks']
 
-                ax.plot(freqs, logSpec)
+                ax = axs[methodIndex][specIndex]
+
+                ax.plot(trimedFreqs, logSpec)
 
                 if args.show_baseline and 'baseline' in peaks:
                     # show the baseline computed by the peak-finding method, if any
-                    ax.plot(freqs, peaks['baseline'], ls='--')
+                    ax.plot(trimedFreqs, peaks['baseline'][fminIndex:fmaxIndex], ls='--')
 
                 if args.show_filtered:
                     # filter the spectrum with a lowpass filter
                     sos = scipy.signal.butter(6, Wn = 0.1, btype='lowpass', output='sos')
                     filtered = scipy.signal.sosfiltfilt(sos, logSpec)
-                    ax.plot(freqs, filtered, ls='--', color='green')
+                    ax.plot(trimedFreqs, filtered, ls='--', color='green')
 
                 if len(locs):
                     ax.scatter(freqs[locs], [np.max(logSpec)]*len(peakValues), marker=7, c='red', s=80)
@@ -1048,6 +1076,8 @@ def run_plot_histograms(args):
     # prepare subplots
 
     freqs = corpus['freqs']
+    fminIndex, fmaxIndex = get_freq_bounds_indices(freqs, 0.5, 100)
+    trimmedFreqs = freqs[fminIndex:fmaxIndex]
 
     if args.lang == None:
         langs = corpus['langs']
@@ -1076,7 +1106,7 @@ def run_plot_histograms(args):
                 for rec in slices.values():
                     if specKind in rec:
                         spectrum = rec[specKind]['spectrum']
-                        recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
+                        recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, fminIndex, fmaxIndex, args.peak_count)
                         if len(recPeaks['locs']):
                             peakFreqs.extend(freqs[recPeaks['locs']])
 
@@ -1111,17 +1141,17 @@ def run_plot_histograms(args):
                 ax = axs[langIndex*len(method)+methodIndex][specIndex]
 
                 # compute sum of gaussian pdfs
-                pdf = norm.pdf(np.log10(freqs), float(means[0]), np.sqrt(float(covariances[0])))*weights[0]
+                pdf = norm.pdf(np.log10(trimmedFreqs), float(means[0]), np.sqrt(float(covariances[0])))*weights[0]
                 for i in range(1, minNComp):
-                    pdf += norm.pdf(np.log10(freqs), float(means[i]), np.sqrt(float(covariances[i])))*weights[i]
+                    pdf += norm.pdf(np.log10(trimmedFreqs), float(means[i]), np.sqrt(float(covariances[i])))*weights[i]
 
                 # scale by the total area of bins
-                scale = len(peakFreqs)*(np.log10(freqs[1]) - np.log10(freqs[0]))
-                ax.plot(freqs, pdf * scale, color='red')
+                scale = len(peakFreqs)*(np.log10(trimmedFreqs[1]) - np.log10(trimmedFreqs[0]))
+                ax.plot(trimmedFreqs, pdf * scale, color='red')
 
                 ax.text(0.01, 0.99, f"n = {minNComp}", verticalalignment='top',transform=ax.transAxes, color='red')
 
-                ax.hist(peakFreqs, bins = freqs)
+                ax.hist(peakFreqs, bins = trimmedFreqs)
                 ax.set_xscale('log')
                 ax.set_title(f"{lang} {specKind} Peaks ({methodName})")
 
@@ -1135,6 +1165,7 @@ def run_plot_cwt(args):
     corpus = load_spectra(args.spectra)
 
     freqs = corpus['freqs']
+    fminIndex, fmaxIndex = get_freq_bounds_indices(freqs, 0.5, 100)
 
     spectrum = None
     for lang in corpus['langs'].values():
@@ -1152,9 +1183,9 @@ def run_plot_cwt(args):
 
     s = 10*np.log10(spectrum)
 
-    cwtParams = defaultMethods['cwt']['selection'][1]
 
-    locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, cwtParams, args.peak_count)
+    cwtParams = defaultMethods['cwt']['selection'][1]
+    locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, freqs, cwtParams, fminIndex, fmaxIndex, args.peak_count)
 
     print(f"freqs: {freqs[locs] if len(locs) else []}")
     print(f"peaks: {peaks}")
@@ -1163,7 +1194,8 @@ def run_plot_cwt(args):
     peak_colors=['red', 'green', 'blue', 'orange', 'purple'][0:len(locs)]
 
     # show spectrum
-    ax0.plot(freqs, s)
+
+    ax0.plot(freqs[fminIndex:fmaxIndex], s[fminIndex:fmaxIndex])
     if len(locs):
         ax0.scatter(freqs[locs], peaks, marker=7, c=peak_colors)
 
@@ -1173,12 +1205,15 @@ def run_plot_cwt(args):
     ax0.set_ylabel('Amplitude (dB)')
 
     # show ridge lines
-    Y = np.repeat(np.transpose([np.arange(0, len(scales))]), repeats = len(freqs), axis=1)
-    X = np.repeat(np.asarray([freqs]), repeats = len(scales), axis=0)
+
+    trimedFreqs = freqs[fminIndex:fmaxIndex]
+
+    Y = np.repeat(np.transpose([np.arange(0, len(scales))]), repeats = len(trimedFreqs), axis=1)
+    X = np.repeat(np.asarray([trimedFreqs]), repeats = len(scales), axis=0)
     ax1.pcolormesh(X, Y, cwtData)
 
     for i in range(0, len(locs)):
-        ax1.plot(freqs[ridge_lines[i][1]], ridge_lines[i][0], color=peak_colors[i])
+        ax1.plot(trimedFreqs[ridge_lines[i][1]], ridge_lines[i][0], color=peak_colors[i])
 
     if len(locs):
         ax1.scatter(freqs[locs], peak_scale_indices, marker=7, c=peak_colors)
@@ -1283,6 +1318,11 @@ if __name__ == "__main__":
     plotSpectraParser.add_argument('--method',
                                    help = "plot peaks using a single peak-finding method")
 
+    plotSpectraParser.add_argument('--peak-count',
+                                   type = int,
+                                   default = 3,
+                                   help = "max number of peaks to select from each spectra")
+
     plotSpectraParser.add_argument('--only-ama',
                                    action = 'store_true',
                                    help = "plot only AMa spectrum")
@@ -1301,11 +1341,6 @@ if __name__ == "__main__":
 
     plotSpectraParser.add_argument("spectra",
                                    help = "spectra file, as produced by the compute-spectra command")
-
-    plotSpectraParser.add_argument('--peak-count',
-                                   type = int,
-                                   default = 3,
-                                   help = "max number of peaks to select from each spectra")
 
     plotSpectraParser.set_defaults(func = run_plot_peaks)
 
@@ -1335,13 +1370,13 @@ if __name__ == "__main__":
                                     required = True,
                                     help = "name of the recording to plot")
 
-    debugPlotCWTParser.add_argument("spectra",
-                                    help = "spectra file, as produced by the compute-spectra command")
-
     debugPlotCWTParser.add_argument('--peak-count',
                                     type = int,
                                     default = 3,
                                     help = "max number of peaks to select from each spectra")
+
+    debugPlotCWTParser.add_argument("spectra",
+                                    help = "spectra file, as produced by the compute-spectra command")
 
     debugPlotCWTParser.set_defaults(func = run_plot_cwt)
 
