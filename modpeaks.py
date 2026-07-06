@@ -1051,7 +1051,8 @@ def run_plot_peaks(args):
                 ax.set_xlabel('frequency (Hz)')
                 ax.set_ylabel('amplitude (dB)')
 
-                ax.set_title(f"{specKind} Peaks ({methodName})")
+                if not args.no_title:
+                    ax.set_title(f"{specKind} Peaks ({methodName})")
 
     plt.show()
 
@@ -1241,8 +1242,10 @@ def run_plot_waveform(args):
     sig, sr = librosa.load(args.file, sr = None)
     time = np.arange(0, len(sig)) / sr
 
-    plt.plot(time, sig, color='firebrick')
-    plt.margins(x=0)
+    fig, ax = plt.subplots(layout="constrained")
+
+    ax.plot(time, sig, color='firebrick')
+    ax.margins(x=0)
 
     if args.show_slices:
         slices = make_slices(args.file, args.slice, args.slice_on_silence)
@@ -1263,13 +1266,12 @@ def run_plot_waveform(args):
                 gate.extend([1] * (e - b - 1))
                 gate.extend([0])
 
-        plt.plot(time, gate, color='green')
+        ax.plot(time, gate, color='green')
 
-
-    ax = plt.gca()
     ax.set_xlabel('time (s)')
     ax.set_ylabel('amplitude')
     ax.get_figure().set_figwidth(10)
+#    ax.get_figure().tight_layout()
     plt.show()
 
 if __name__ == "__main__":
@@ -1310,6 +1312,10 @@ if __name__ == "__main__":
     plotSpectraParser.add_argument('--only-ama',
                                    action = 'store_true',
                                    help = "plot only AMa spectrum")
+
+    plotSpectraParser.add_argument('--no-title',
+                                   action = 'store_true',
+                                   help = "do not show figure title")
 
     plotSpectraParser.add_argument("--show-baseline",
                                    action = 'store_true',
