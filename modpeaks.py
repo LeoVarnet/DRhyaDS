@@ -376,7 +376,7 @@ def baseline_remove_smoothed_local_minima(s, options):
 # Peak selection methods
 #----------------------------------------------------------------------------------------------------
 
-def find_peaks_scipy(s, options):
+def find_peaks_scipy(s, options, maxPeakCount):
     """
         Select peaks based on height, width, or prominence, as computed by scipy.signal.find_peaks
     """
@@ -399,16 +399,12 @@ def find_peaks_scipy(s, options):
         print("error: invalid 'sortBy' options")
         exit(-1)
 
-    peaks = peaks[sortIdx][0:3]
-    locs = locs[sortIdx][0:3]
-
-    if(len(locs) != 3):
-        print("error, len(locs) != 3")
-        exit(-1)
+    peaks = peaks[sortIdx][0:maxPeakCount]
+    locs = locs[sortIdx][0:maxPeakCount]
 
     return locs, peaks
 
-def find_peaks_asd(s, options):
+def find_peaks_asd(s, options, maxPeakCount):
     """
         Select peaks based on the average of the signed distance to peak in a given window
         (Palshikar, 2009)
@@ -428,12 +424,12 @@ def find_peaks_asd(s, options):
 
     sortIdx = np.flip(np.argsort(asd))
 
-    locs = locs[sortIdx][0:3]
+    locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
     return locs, peaks
 
-def find_peaks_sda(s, options):
+def find_peaks_sda(s, options, maxPeakCount):
     """
         Select peaks based on the signed distance from average of neighbors
         (Palshikar, 2009)
@@ -453,12 +449,12 @@ def find_peaks_sda(s, options):
 
     sortIdx = np.flip(np.argsort(sda))
 
-    locs = locs[sortIdx][0:3]
+    locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
     return locs, peaks
 
-def find_peaks_masdlr(s, options):
+def find_peaks_masdlr(s, options, maxPeakCount):
     """
         Select peaks based on the average of the max signed distances to peak on its left and right
         (Palshikar, 2009)
@@ -479,12 +475,12 @@ def find_peaks_masdlr(s, options):
 
     sortIdx = np.flip(np.argsort(masd))
 
-    locs = locs[sortIdx][0:3]
+    locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
     return locs, peaks
 
-def find_peaks_entropy(s, options):
+def find_peaks_entropy(s, options, maxPeakCount):
     """
         Select peaks based on the difference between the entropy computed with and without the central peak
         (Palshikar, 2009)
@@ -515,12 +511,12 @@ def find_peaks_entropy(s, options):
 
     sortIdx = np.flip(np.argsort(entropyDiff))
 
-    locs = locs[sortIdx][0:3]
+    locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
     return locs, peaks
 
-def find_peaks_stddev(s, options):
+def find_peaks_stddev(s, options, maxPeakCount):
     """
         Select peaks based on peak's number of standard deviations from the mean
     """
@@ -544,12 +540,12 @@ def find_peaks_stddev(s, options):
 
     sortIdx = np.flip(np.argsort(ndev))
 
-    locs = locs[sortIdx][0:3]
+    locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
     return locs, peaks
 
-def find_peaks_iwv(s, options):
+def find_peaks_iwv(s, options, maxPeakCount):
     """
         Select peaks based on intensity weighted variance
         (Jarman et al., 2003)
@@ -577,7 +573,7 @@ def find_peaks_iwv(s, options):
 
     sortIdx = np.argsort(ivw)
 
-    locs = locs[sortIdx][0:3]
+    locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
 
     return locs, peaks
@@ -585,7 +581,7 @@ def find_peaks_iwv(s, options):
 
 # Continuous Wavelet Transform Peak selection
 
-def find_peaks_cwt(s, options):
+def find_peaks_cwt(s, options, maxPeakCount):
     wmin = options["wmin"]
     wmax = options["wmax"]
 
@@ -644,25 +640,20 @@ def find_peaks_cwt(s, options):
     # sort by ridge length and select the first three
     sortIdx = np.flip(np.argsort(ridge_len))
 
-    locs = locs[sortIdx][0:3]
-    peak_scale_indices = peak_scale_indices[sortIdx][0:3]
-    peaks = s[locs][0:3]
-    ridge_lines = [
-        ridge_lines[sortIdx[0]],
-        ridge_lines[sortIdx[1]],
-        ridge_lines[sortIdx[2]]
-    ]
+    # sort by ridge length and select the first three
+    sortIdx = np.flip(np.argsort(ridge_len))[0:maxPeakCount]
+
+    locs = locs[sortIdx]
+    peak_scale_indices = peak_scale_indices[sortIdx]
+    peaks = s[locs]
+    ridge_lines = [ridge_lines[i] for i in sortIdx]
 
     # now sort by peak location
     sortIdx = np.argsort(locs)
     locs = locs[sortIdx]
     peak_scale_indices = peak_scale_indices[sortIdx]
     peaks = peaks[sortIdx]
-    ridge_lines = [
-        ridge_lines[sortIdx[0]],
-        ridge_lines[sortIdx[1]],
-        ridge_lines[sortIdx[2]]
-    ]
+    ridge_lines = [ ridge_lines[i] for i in sortIdx]
 
     return locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines
 
@@ -672,7 +663,8 @@ def find_peaks_cwt(s, options):
 
 def find_peaks_for_spectrum(freqs,
                             spectrum,
-                            method):
+                            method,
+                            maxPeakCount):
 
     find_peaks = method["selection"][0]
     find_options = method["selection"][1]
@@ -705,7 +697,7 @@ def find_peaks_for_spectrum(freqs,
         baseline = tmp - s
 
     # peak selection
-    locs, peaks, *rest = find_peaks(s, find_options)
+    locs, peaks, *rest = find_peaks(s, find_options, maxPeakCount)
 
     # re-adjust peaks on raw signal
     peaks = peaks - s[locs] + raw[locs]
@@ -721,7 +713,7 @@ def find_peaks_for_spectrum(freqs,
 
     return peak_data
 
-def find_peaks_from_corpus(corpus, methods):
+def find_peaks_from_corpus(corpus, methods, maxPeakCount):
 
     freqs = corpus["freqs"]
     langs = corpus["langs"]
@@ -734,7 +726,7 @@ def find_peaks_from_corpus(corpus, methods):
                 AMaPeaks = dict()
 
                 for method_name, method in methods.items():
-                    peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], method)
+                    peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], method, maxPeakCount)
                     AMaPeaks.update({method_name: peak_data})
 
                 AMa['peaks'] = AMaPeaks
@@ -745,7 +737,7 @@ def find_peaks_from_corpus(corpus, methods):
                 f0MPeaks = dict()
 
                 for method_name, method in methods.items():
-                    peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], method)
+                    peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], method, maxPeakCount)
                     f0MPeaks.update({method_name: peak_data})
 
                 f0M['peaks'] = f0MPeaks
@@ -984,7 +976,7 @@ def load_spectra(path):
 def run_store_peaks(args):
     corpus = load_spectra(args.spectra)
 
-    corpusWithPeaks = find_peaks_from_corpus(corpus, defaultMethods)
+    corpusWithPeaks = find_peaks_from_corpus(corpus, defaultMethods, args.peak_count)
 
     print(f"Writing results to {args.out} ...", end='', flush=True)
     with open(args.out, 'w') as f:
@@ -1028,7 +1020,7 @@ def run_plot_peaks(args):
         for specIndex, specKind in enumerate(spectraKinds):
             if specKind in rec:
                 spectrum = rec[specKind]['spectrum']
-                peaks = find_peaks_for_spectrum(freqs, spectrum, method)
+                peaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
 
                 ax = axs[methodIndex][specIndex]
 
@@ -1097,7 +1089,7 @@ def run_plot_histograms(args):
                 for rec in slices.values():
                     if specKind in rec:
                         spectrum = rec[specKind]['spectrum']
-                        recPeaks = find_peaks_for_spectrum(freqs, spectrum, method)
+                        recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
                         peaks.extend(freqs[recPeaks['locs']])
 
                 # fit gaussian mixture over peaks
@@ -1336,6 +1328,11 @@ if __name__ == "__main__":
     plotSpectraParser.add_argument("spectra",
                                    help = "spectra file, as produced by the compute-spectra command")
 
+    plotSpectraParser.add_argument('--peak-count',
+                                   type = int,
+                                   default = 3,
+                                   help = "max number of peaks to select from each spectra")
+
     plotSpectraParser.set_defaults(func = run_plot_peaks)
 
     # plot-histogram command
@@ -1350,6 +1347,11 @@ if __name__ == "__main__":
     plotHistParser.add_argument("--method",
                                 help = "plot histograms only for selected peak-finding method")
 
+    plotHistParser.add_argument('--peak-count',
+                                type = int,
+                                default = 3,
+                                help = "max number of peaks to select from each spectra")
+
     plotHistParser.set_defaults(func = run_plot_histograms)
 
     # plot-cwt
@@ -1361,6 +1363,11 @@ if __name__ == "__main__":
 
     debugPlotCWTParser.add_argument("spectra",
                                     help = "spectra file, as produced by the compute-spectra command")
+
+    debugPlotCWTParser.add_argument('--peak-count',
+                                    type = int,
+                                    default = 3,
+                                    help = "max number of peaks to select from each spectra")
 
     debugPlotCWTParser.set_defaults(func = run_plot_cwt)
 
@@ -1400,11 +1407,15 @@ if __name__ == "__main__":
                                  required = True,
                                  help = "output json file containing the spectra and peaks")
 
+    findPeaksParser.add_argument('--peak-count',
+                                 default = 3,
+                                 type = int,
+                                 help = "max number of peaks to select from each spectra")
+
     findPeaksParser.add_argument("spectra",
                                  help = "input spectra file, as produced by the compute-spectra command")
 
     findPeaksParser.set_defaults(func = run_store_peaks)
-
 
     args = parser.parse_args()
     args.func(args)
