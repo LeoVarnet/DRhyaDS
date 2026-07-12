@@ -136,7 +136,7 @@ def make_slices(path, sliceDuration = None, sliceOnSilence = False):
 # Compute AMa and f0M spectra for a corpus
 #--------------------------------------------------------------------
 
-def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, windowing = False):
+def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, window = None):
 
     name = f"{recording}_{sliceIndex}"
 
@@ -144,10 +144,14 @@ def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, wi
                            sr=None,
                            offset = offset,
                            duration = duration)
+    #keep rawSig for f0M
+    rawSig = sig
 
     # windowing
-    if windowing:
+    if window == 'hann':
         sig = np.multiply(sig,scipy.signal.windows.hann(len(sig)))
+    elif window == 'tukey':
+        sig = np.multiply(sig, scipy.signal.windows.tukey(len(sig), 0.1))
 
     # compute spectra.
     rms = np.sqrt(np.mean(sig*sig))
@@ -158,7 +162,7 @@ def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, wi
         sig /= rms
 
         avgAMa, freqs = avg_AMa_from_signal(sig, sr)
-        f0M, _ = f0M_from_signal(sig, sr)
+        f0M, _ = f0M_from_signal(rawSig, sr)
 
         # append item to result
         spectra = dict()
@@ -188,15 +192,14 @@ def seconds_to_dhms(seconds):
 
     return days, hours, minutes, seconds
 
-def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, exclude_langs = []):
+def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, window=None):
 
     result = dict()
     freqs = []
 
-    windowing = False if sliceOnSilence or sliceDuration is None else True
-    print(f"slicing: {'auto' if sliceOnSilence else 'fixed'}, min slice length: {sliceDuration}, windowing: {'on' if windowing else 'off'}")
+    print(f"slicing: {'auto' if sliceOnSilence else 'fixed'}, min slice length: {sliceDuration}, window: {window}")
 
-    for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False and x not in exclude_langs]:
+    for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False]:
         print(f"Processing lang {lang}...", end = '', flush=True)
 
         dirPath = os.path.join(corpusDir, lang)
@@ -212,7 +215,7 @@ def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, exc
             sliceCount += len(slices)
 
             for i, (b, e) in enumerate(slices):
-                f = executor.submit(compute_spectra_from_slice, dirPath, recording, i, b, e - b, windowing)
+                f = executor.submit(compute_spectra_from_slice, dirPath, recording, i, b, e - b, window)
                 futures.append(f)
 
         print(f"submitted {sliceCount} slices");
@@ -246,7 +249,7 @@ def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, exc
 
     return result
 
-def compute_spectra_for_single_file(path, sliceDuration = None, sliceOnSilence = False, exclude_langs = []):
+def compute_spectra_for_single_file(path, sliceDuration = None, sliceOnSilence = False, window = None):
 
     result = dict()
     freqs = []
@@ -254,8 +257,7 @@ def compute_spectra_for_single_file(path, sliceDuration = None, sliceOnSilence =
     fileName = os.path.basename(path)
     dirPath = os.path.dirname(path)
 
-    windowing = False if sliceOnSilence or sliceDuration is None else True
-    print(f"slicing: {'auto' if sliceOnSilence else 'fixed'}, min slice length: {sliceDuration}, windowing: {'on' if windowing else 'off'}")
+    print(f"slicing: {'auto' if sliceOnSilence else 'fixed'}, min slice length: {sliceDuration}, window: {window}")
 
     print(f"Processing {fileName}...", end = '', flush=True)
 
@@ -267,7 +269,7 @@ def compute_spectra_for_single_file(path, sliceDuration = None, sliceOnSilence =
     futures = []
 
     for i, (b, e) in enumerate(slices):
-        f = executor.submit(compute_spectra_from_slice, dirPath, fileName, i, b, e - b, windowing)
+        f = executor.submit(compute_spectra_from_slice, dirPath, fileName, i, b, e - b, window)
         futures.append(f)
 
     print(f"submitted {len(slices)} slices");
@@ -952,12 +954,12 @@ def run_compute_spectra(args):
     if os.path.isfile(args.input):
         # input is a single audio file
         print(f"Preprocessing single file {args.input}...")
-        corpus = compute_spectra_for_single_file(args.input, sliceDuration=args.slice, sliceOnSilence = args.slice_on_silence)
+        corpus = compute_spectra_for_single_file(args.input, sliceDuration=args.slice, sliceOnSilence = args.slice_on_silence, window=args.window)
 
     elif os.path.isdir(args.input):
         # input is a corpus directory
         print("Preprocessing corpus...")
-        corpus = compute_spectra(args.input, sliceDuration=args.slice, sliceOnSilence = args.slice_on_silence)
+        corpus = compute_spectra(args.input, sliceDuration=args.slice, sliceOnSilence = args.slice_on_silence, window=args.window)
 
     else:
         print(f"Error: couldn't find corpus {args.input}")
@@ -965,7 +967,7 @@ def run_compute_spectra(args):
 
     print("ok")
 
-    corpus.update({"argv": sys.argv })
+    corpus = {'argv': sys.argv, **corpus}
 
     print(f"Writing spectra to {args.out}...", end='', flush=True)
     with open(args.out, 'w') as f:
@@ -1297,6 +1299,12 @@ if __name__ == "__main__":
     computeSpectraParser.add_argument("--slice-on-silence",
                                       action='store_true',
                                       help = "Automatically slice recordings based on silences. In this case, --slice controls the minimum duration of slices, and slices are not windowed.")
+
+    computeSpectraParser.add_argument("--window",
+                                      default=None,
+                                      choices=['rect', 'hann', 'tukey'],
+                                      help = "Select the type of window to use to window slices before compute AMa spectrum")
+
     computeSpectraParser.set_defaults(func = run_compute_spectra)
 
     # plot-peaks command
