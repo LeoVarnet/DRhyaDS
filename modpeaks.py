@@ -1100,7 +1100,7 @@ def run_plot_histograms(args):
 
                 print(f"method: {methodName}")
                 for nComp in range(1, 8):
-                    g = mixture.GaussianMixture(n_components=nComp, covariance_type='full')
+                    g = mixture.GaussianMixture(n_components=nComp, covariance_type='full', random_state = 6)
                     X = [[x] for x in np.log10(peakFreqs)]
                     g.fit(X)
 
