@@ -590,7 +590,7 @@ def find_peaks_cwt(s, options, maxPeakCount):
     scales = np.arange(wmin, wmax)
 
     # pad signal to avoid edge effects and compute CWT
-    padWidth = 16 * np.ceil(np.max(scales)).astype('int')
+    padWidth = 32 * np.ceil(np.max(scales)).astype('int')
     paddedSig = pywt.pad(s, padWidth, 'constant')
 
     paddedCWTData = _cwt(paddedSig, _ricker, scales)
@@ -615,8 +615,37 @@ def find_peaks_cwt(s, options, maxPeakCount):
     #   Length of ridge line can be used as a measure of peak "strength" or "prominence"
     #   TODO: We could also compute SNR to sort peaks.
 
+    # sort by ridge length and select the first maxPeakCount
+    ridge_len = np.array([len(x[0]) for x in ridge_lines], dtype=np.int32)
+    sortIdx = np.flip(np.argsort(ridge_len))[0:maxPeakCount]
+    ridge_lines = [ridge_lines[i] for i in sortIdx]
+
+    # Filter by SNR, according to Du et al. definition, which defines signal strenght as the maximum coefficient along
+    # the ridge, whereas scipy takes the coeff at the smallest scale on the ridge
+    num_points = cwtData.shape[1]
+    window_size = int(np.ceil(num_points / 10))
+
+    hf_window, odd = divmod(window_size, 2)
+    min_snr = options["min_snr"] if "min_snr" in options else 1
+
+    row_one = cwtData[0, :]
+    noises = np.empty_like(row_one)
+    for ind, val in enumerate(row_one):
+        window_start = max(ind - hf_window, 0)
+        window_end = min(ind + hf_window + odd, num_points)
+        noises[ind] = np.percentile(row_one[window_start:window_end], 95)
+
+    def filt_func(line):
+        ridge_values = [cwtData[line[0][i]][line[1][i]] for i in range(len(line[0]))]
+        snr = abs(np.max(ridge_values) / noises[line[1][0]])
+        if snr < min_snr:
+            return False
+        return True
+
+    ridge_lines = list(filter(filt_func, ridge_lines))
     ridge_len = np.array([len(x[0]) for x in ridge_lines], dtype=np.int32)
 
+    # estimate peak locations
     if "peak_estimate" not in options or options["peak_estimate"] == "fine":
         locs = np.array([x[1][0] for x in ridge_lines])
         peak_scale_indices = np.array([x[0][0] for x in ridge_lines])
@@ -627,7 +656,6 @@ def find_peaks_cwt(s, options, maxPeakCount):
 
         for r in ridge_lines:
             ridge_values = [cwtData[r[0][i]][r[1][i]] for i in range(len(r[0]))]
-
             maxIndex = np.argmax(ridge_values)
 
             locs.append(r[1][maxIndex])
@@ -638,23 +666,13 @@ def find_peaks_cwt(s, options, maxPeakCount):
     else:
         raise Exception("error: in find_peaks_cwt \"peak_estimate\" option must be \"fine\", \"centroid\", or None.")
 
-    # sort by ridge length and select the first three
-    sortIdx = np.flip(np.argsort(ridge_len))
-
-    # sort by ridge length and select the first three
-    sortIdx = np.flip(np.argsort(ridge_len))[0:maxPeakCount]
-
-    locs = locs[sortIdx]
-    peak_scale_indices = peak_scale_indices[sortIdx]
-    peaks = s[locs]
-    ridge_lines = [ridge_lines[i] for i in sortIdx]
-
     # now sort by peak location
     sortIdx = np.argsort(locs)
-    locs = locs[sortIdx]
-    peak_scale_indices = peak_scale_indices[sortIdx]
-    peaks = peaks[sortIdx]
+
     ridge_lines = [ ridge_lines[i] for i in sortIdx]
+    locs = locs[sortIdx]
+    peaks = s[locs] if len(locs) else []
+    peak_scale_indices = peak_scale_indices[sortIdx]
 
     return locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines
 
@@ -701,7 +719,7 @@ def find_peaks_for_spectrum(freqs,
     locs, peaks, *rest = find_peaks(s, find_options, maxPeakCount)
 
     # re-adjust peaks on raw signal
-    peaks = peaks - s[locs] + raw[locs]
+    peaks = peaks - s[locs] + raw[locs] if len(locs) else []
 
     peak_data = {"locs": locs, "peaks": peaks}
 
@@ -823,7 +841,8 @@ defaultMethods = {
             {
                 "wmin": 1,
                 "wmax": 20,
-#                "peak_estimate": "centroid"
+                "peak_estimate": "fine",
+                "min_snr": 2
             }
         ]
     },
@@ -1041,7 +1060,9 @@ def run_plot_peaks(args):
                     filtered = scipy.signal.sosfiltfilt(sos, logSpec)
                     ax.plot(freqs, filtered, ls='--', color='green')
 
-                ax.scatter(freqs[locs], [np.max(logSpec)]*len(peakValues), marker=7, c='red', s=80)
+                if len(locs):
+                    ax.scatter(freqs[locs], [np.max(logSpec)]*len(peakValues), marker=7, c='red', s=80)
+
                 ax.set_xscale('log')
                 ax.set_xlabel('frequency (Hz)')
                 ax.set_ylabel('amplitude (dB)')
@@ -1091,21 +1112,24 @@ def run_plot_histograms(args):
                     if specKind in rec:
                         spectrum = rec[specKind]['spectrum']
                         recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
-                        peakFreqs.extend(freqs[recPeaks['locs']])
+                        if len(recPeaks['locs']):
+                            peakFreqs.extend(freqs[recPeaks['locs']])
 
                 # fit gaussian mixture over peaks
                 minAic = np.inf
                 minNComp = 0
                 minG = None
 
-                print(f"method: {methodName}")
+                print(f"lang: {lang}, spectrum: {specKind}, method: {methodName}")
+                print(f"found {len(peakFreqs)} peaks (avg {len(peakFreqs)/len(slices)} peaks per slice)")
+                print("GMM fit:")
                 for nComp in range(1, 8):
                     g = mixture.GaussianMixture(n_components=nComp, covariance_type='full', random_state = 6)
                     X = [[x] for x in np.log10(peakFreqs)]
                     g.fit(X)
 
                     aic = g.aic(np.asarray(X))
-                    print(f"n={nComp}, aic={aic:.2f}")
+                    print(f"  n={nComp}, aic={aic:.2f}")
 
                     if aic < minAic:
                         minNComp = nComp
@@ -1116,6 +1140,7 @@ def run_plot_histograms(args):
                         covariances = g.covariances_.ravel()
                         weights = g.weights_.ravel()
 
+                print(f"GMM best fit: {minNComp}")
                 print("")
 
                 ax = axs[langIndex*len(method)+methodIndex][specIndex]
@@ -1162,22 +1187,20 @@ def run_plot_cwt(args):
 
     s = 10*np.log10(spectrum)
 
-    cwtParams = {
-        'wmin': 1,
-        'wmax': 40,
-        'peak_estimate': 'fine'
-    }
-    locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, cwtParams)
+    cwtParams = defaultMethods['cwt']['selection'][1]
 
-    print(f"freqs: {freqs[locs]}")
+    locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, cwtParams, args.peak_count)
+
+    print(f"freqs: {freqs[locs] if len(locs) else []}")
     print(f"peaks: {peaks}")
 
     fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(10, 10))
-    peak_colors=['red', 'green', 'blue']
+    peak_colors=['red', 'green', 'blue', 'orange', 'purple'][0:len(locs)]
 
     # show spectrum
     ax0.plot(freqs, s)
-    ax0.scatter(freqs[locs], peaks, marker=7, c=peak_colors)
+    if len(locs):
+        ax0.scatter(freqs[locs], peaks, marker=7, c=peak_colors)
 
     ax0.set_xscale('log')
     ax0.xaxis.set_major_locator(ticker.LogLocator(base=10))
@@ -1189,11 +1212,12 @@ def run_plot_cwt(args):
     X = np.repeat(np.asarray([freqs]), repeats = len(scales), axis=0)
     ax1.pcolormesh(X, Y, cwtData)
 
-    ax1.plot(freqs[ridge_lines[0][1]], ridge_lines[0][0], color=peak_colors[0])
-    ax1.plot(freqs[ridge_lines[1][1]], ridge_lines[1][0], color=peak_colors[1])
-    ax1.plot(freqs[ridge_lines[2][1]], ridge_lines[2][0], color=peak_colors[2])
+    for i in range(0, len(locs)):
+        ax1.plot(freqs[ridge_lines[i][1]], ridge_lines[i][0], color=peak_colors[i])
 
-    ax1.scatter(freqs[locs], peak_scale_indices, marker=7, c=peak_colors)
+    if len(locs):
+        ax1.scatter(freqs[locs], peak_scale_indices, marker=7, c=peak_colors)
+
     ax1.set_xscale('log')
     ax1.set_xlabel('Frequency (Hz)')
     ax1.set_ylabel('Wavelet Scale')
