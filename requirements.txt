@@ -3,4 +3,4 @@ matplotlib==3.10.5
 numpy==2.4.6
 scipy==1.17.1
 PyWavelets==1.9.0
-pyTMST @ git+https://github.com/martinfouilleul/pyTMST@fix-f0M_spectrum-dim-mismatch
+pyTMST @ git+https://github.com/martinfouilleul/pyTMST@remove-envelope-mean
