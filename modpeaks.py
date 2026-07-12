@@ -1141,31 +1141,6 @@ def run_plot_histograms(args):
 
     plt.show()
 
-
-def reconstruct_from_cwt(cwtData, scales):
-
-    r = np.sum(cwtData/np.reshape(scales, (len(scales), 1))**1.5, axis = 0)
-
-    # compute fft of wavelet
-    psi, x = pywt.ContinuousWavelet('mexh').wavefun(10)
-    sr = 1/np.abs(x[1]-x[0])
-    psiw = scipy.fft.fft(psi)
-
-    # only keep stricly positive freqs
-    psiw = psiw[0:int(len(psiw)/2)]
-    w = 2*np.pi*np.arange(len(psiw))/(2*len(psiw))*sr
-    psiw = psiw[1:]
-    w = w[1:]
-
-    # rough rectangle integration to compute admissibility constant C_psi
-    Cw = -np.sum(np.conjugate(psiw)/w) * (w[1]-w[0])
-    Cw = Cw.real if abs(Cw.imag) < 1e-10 else Cw
-
-    # scale r by C_psi
-    r = r * 2 / Cw
-
-    return r
-
 def run_plot_cwt(args):
     corpus = load_spectra(args.spectra)
 
