@@ -10,6 +10,7 @@ from numpy import polynomial as polynomial
 import scipy
 from scipy.signal._peak_finding import _identify_ridge_lines
 from scipy.signal._wavelets import _cwt, _ricker
+from scipy.stats import norm
 import pywt
 from sklearn import mixture
 from matplotlib import pyplot as plt
@@ -1082,7 +1083,7 @@ def run_plot_histograms(args):
     for langIndex, (lang, slices) in enumerate(langs.items()):
 
         for specIndex, specKind in enumerate(['AMa', 'f0M']):
-            peaks = []
+            peakFreqs = []
 
             for methodIndex, (methodName, method) in enumerate(methods.items()):
 
@@ -1090,16 +1091,17 @@ def run_plot_histograms(args):
                     if specKind in rec:
                         spectrum = rec[specKind]['spectrum']
                         recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
-                        peaks.extend(freqs[recPeaks['locs']])
+                        peakFreqs.extend(freqs[recPeaks['locs']])
 
                 # fit gaussian mixture over peaks
                 minAic = np.inf
                 minNComp = 0
                 minG = None
 
+                print(f"method: {methodName}")
                 for nComp in range(1, 8):
                     g = mixture.GaussianMixture(n_components=nComp, covariance_type='full')
-                    X = [[x] for x in np.log10(peaks)]
+                    X = [[x] for x in np.log10(peakFreqs)]
                     g.fit(X)
 
                     aic = g.aic(np.asarray(X))
@@ -1118,10 +1120,18 @@ def run_plot_histograms(args):
 
                 ax = axs[langIndex*len(method)+methodIndex][specIndex]
 
-                ax.plot(freqs, 10**np.exp(minG.score_samples(np.log10(freqs.reshape(-1, 1)))), color='red')
+                # compute sum of gaussian pdfs
+                pdf = norm.pdf(np.log10(freqs), float(means[0]), np.sqrt(float(covariances[0])))*weights[0]
+                for i in range(1, minNComp):
+                    pdf += norm.pdf(np.log10(freqs), float(means[i]), np.sqrt(float(covariances[i])))*weights[i]
+
+                # scale by the total area of bins
+                scale = len(peakFreqs)*(np.log10(freqs[1]) - np.log10(freqs[0]))
+                ax.plot(freqs, pdf * scale, color='red')
+
                 ax.text(0.01, 0.99, f"n = {minNComp}", verticalalignment='top',transform=ax.transAxes, color='red')
 
-                ax.hist(peaks, bins = freqs)
+                ax.hist(peakFreqs, bins = freqs)
                 ax.set_xscale('log')
                 ax.set_title(f"{lang} {specKind} Peaks ({methodName})")
 
