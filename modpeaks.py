@@ -23,8 +23,8 @@ import itertools
 # pyTMST helpers
 #--------------------------------------------------------------------
 
-def avg_AMa_from_signal(sig, sr):
-    AMspec, fc, freqs, step = AMa_spectrum(sig, sr)
+def avg_AMa_from_signal(sig, sr, window=None):
+    AMspec, fc, freqs, step = AMa_spectrum(sig, sr, window=window)
     avgAMa = np.mean(AMspec, 1)
 
     # We're only interested in the lower part of the spectrum, so trim all freq bins > 100Hz
@@ -137,7 +137,7 @@ def make_slices(path, sliceDuration = None, sliceOnSilence = False):
 # Compute AMa and f0M spectra for a corpus
 #--------------------------------------------------------------------
 
-def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, window = None):
+def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, windowName = None):
 
     name = f"{recording}_{sliceIndex}"
 
@@ -149,10 +149,12 @@ def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, wi
     rawSig = sig
 
     # windowing
-    if window == 'hann':
-        sig = np.multiply(sig,scipy.signal.windows.hann(len(sig)))
-    elif window == 'tukey':
-        sig = np.multiply(sig, scipy.signal.windows.tukey(len(sig), 0.1))
+    if windowName == 'hann':
+        window = scipy.signal.windows.hann(len(sig))
+    elif windowName == 'tukey':
+        window = scipy.signal.windows.tukey(len(sig), 0.1)
+    else:
+        window = None
 
     # compute spectra.
     rms = np.sqrt(np.mean(sig*sig))
@@ -162,7 +164,7 @@ def compute_spectra_from_slice(path, recording, sliceIndex, offset, duration, wi
     else:
         sig /= rms
 
-        avgAMa, freqs = avg_AMa_from_signal(sig, sr)
+        avgAMa, freqs = avg_AMa_from_signal(sig, sr, window=window)
         f0M, _ = f0M_from_signal(rawSig, sr)
 
         # append item to result
@@ -761,43 +763,6 @@ def find_peaks_from_corpus(corpus, methods, maxPeakCount):
 
                 f0M['peaks'] = f0MPeaks
     return corpus
-
-#----------------------------------------------------------------------------------------------------
-# wip: sanity check plot
-#----------------------------------------------------------------------------------------------------
-
-# def plot_sanity_check_modnoise():
-#     sr = 8000
-#     n = 4*sr
-#     t = np.arange(n)/sr
-#     noise = np.random.random(size=(n))*2 - 1
-#     mod0 = np.sin(2*3.14159*1*t)
-#     mod1 = np.sin(2*3.14159*4*t)
-#     mod2 = np.sin(2*3.14159*10*t)
-
-#     modf = 0.2
-#     sig = noise * (1+modf*mod0) * (1+modf*mod1) * (1+modf*mod2)
-
-#     AMspec, freqs = avg_AMa_from_signal(sig, sr)
-
-#     plt.plot(t, noise)
-#     plt.plot(t, sig)
-
-#     methods = [
-#         [
-#             "cwt_s0.1-20_dj0.1",
-#             find_peaks_cwt,
-#             {
-#                 "wmin": 1,
-#                 "wmax": 20,
-#             }
-#         ]
-#     ]
-
-#     plot_single_spectrum_peaks_for_all_methods("Modulated Noise", freqs, AMspec, methods)
-
-#     plt.show();
-
 
 #----------------------------------------------------------------------------------------------------
 # JSON-Numpy Encoder / Decoders
