@@ -72,12 +72,23 @@ python modpeaks.py plot-peaks --name NAME [--method METHOD] [--only-ama] [--show
 To plot a histogram of AMa and f0M peaks for each language and each peak-finding method, use the `plot-histograms` command:
 
 ```
-python modpeaks.py plot-histograms [--lang LANG] [--method METHOD] spectra.json
+python modpeaks.py plot-histograms [--lang LANG] 
+                                   [--method METHOD]
+                                   [--only-ama]
+                                   [--sum-langs]
+                                   [--peak-count PEAK_COUNT]
+                                   [--gmm-count GMM_COUNT]
+                                   [--normalize-peaks] spectra.json
 ```
 
 - `spectra.json` is a spectra file generated with the `compute-spectra` command.
 - `--lang LANG` selects a single language `LANG` to plot (if omitted, all languages are plotted).
 - `--method METHOD` selects a single method `METHOD` to plot (if omitted, all methods are plotted).
+- `--only-ama` only plot AMa peaks histograms.
+- `--sum-langs` plots a single histogram (per method/spectrum type) that aggregates peaks accross all languages.
+- `--peak-count` specifies the maximum number of peaks to retain per spectrum.
+- `--gmm-count` specifies a fixed number of gaussian to fit to each histogram. If left undefined, `modpeaks` tries to fit gaussian mixture models with 1 to 7 gaussian, and retains the best fit according to the akaike information criterion.
+- `--normalize-peaks` normalizes the frequencies of the peaks of each spectrum on the frequency of its strongest peak. 
 
 You must use at least one of `--lang` or `--method` arguments.
 
