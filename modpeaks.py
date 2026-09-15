@@ -1039,6 +1039,57 @@ def run_plot_peaks(args):
 
     plt.show()
 
+def plot_histogram_and_gmm(ax, freqs, peakFreqs, title, labelAxes=False):
+
+    # fit gaussian mixture over peaks
+    minAic = np.inf
+    minNComp = 0
+    minG = None
+
+    print("GMM fit:")
+    for nComp in range(1, 8):
+        g = mixture.GaussianMixture(n_components=nComp, covariance_type='full', random_state = 6)
+        X = [[x] for x in np.log10(peakFreqs)]
+        g.fit(X)
+
+        aic = g.aic(np.asarray(X))
+        print(f"  n={nComp}, aic={aic:.2f}")
+
+        if aic < minAic:
+            minNComp = nComp
+            minAic = aic
+            minG = g
+
+            means = g.means_.ravel()
+            covariances = g.covariances_.ravel()
+            weights = g.weights_.ravel()
+
+    print(f"GMM best fit: {minNComp}")
+    print("")
+
+    # compute sum of gaussian pdfs
+    pdf = norm.pdf(np.log10(freqs), float(means[0]), np.sqrt(float(covariances[0])))*weights[0]
+    for i in range(1, minNComp):
+        pdf += norm.pdf(np.log10(freqs), float(means[i]), np.sqrt(float(covariances[i])))*weights[i]
+
+    # scale by the total area of bins
+    scale = len(peakFreqs)*(np.log10(freqs[1]) - np.log10(freqs[0]))
+
+
+    ax.plot(freqs, pdf * scale, color='red')
+
+    ax.text(0.01, 0.99, f"n = {minNComp}", verticalalignment='top',transform=ax.transAxes, color='red')
+
+    ax.hist(peakFreqs, bins = freqs)
+    ax.set_xscale('log')
+
+    if labelAxes:
+        ax.set_xlabel('frequency (Hz)')
+        ax.set_ylabel('peak count')
+
+    ax.set_title(title)
+
+
 def run_plot_histograms(args):
 
     corpus = load_spectra(args.spectra)
@@ -1061,107 +1112,49 @@ def run_plot_histograms(args):
     else:
         methods = { args.method : defaultMethods[args.method] }
 
-    ######################################################################################
-    # TODO(martin): invert loops so we can handle both cases in a single codepath
-    ######################################################################################
+    specKinds = ['AMa'] if args.only_ama else ['AMa', 'f0M']
 
-    if args.sum_langs:
-        fig, axs = plt.subplots(len(methods), 2, layout="constrained", squeeze=False)
-        fig.set_figwidth(10)
+    rows = len(methods) if args.sum_langs else len(langs)*len(methods)
+    columns = len(specKinds)
 
-        if len(methods) > 1:
-            fig.set_figheight(10)
+    fig, axs = plt.subplots(rows, columns, layout="constrained", squeeze=False)
+    fig.set_figwidth(10)
 
-        for methodIndex, (methodName, method) in enumerate(methods.items()):
-            for specIndex, specKind in enumerate(['AMa', 'f0M']):
+    if rows > 1:
+        fig.set_figheight(10)
+
+    for methodIndex, (methodName, method) in enumerate(methods.items()):
+        for specIndex, specKind in enumerate(specKinds):
+
+            allLangFreqs = []
+
+            for langIndex, (lang, slices) in enumerate(langs.items()):
+
                 peakFreqs = []
 
-                for langIndex, (lang, slices) in enumerate(langs.items()):
-                    for rec in slices.values():
-                        if specKind in rec:
-                            spectrum = rec[specKind]['spectrum']
-                            recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
-                            if len(recPeaks['locs']):
-                                peakFreqs.extend(freqs[recPeaks['locs']])
+                for rec in slices.values():
+                    if specKind in rec:
+                        spectrum = rec[specKind]['spectrum']
+                        recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
+                        if len(recPeaks['locs']):
+                            peakFreqs.extend(freqs[recPeaks['locs']])
 
-                ax = axs[methodIndex][specIndex]
+                print(f"lang: {lang}, spectrum: {specKind}, method: {methodName}")
+                print(f"found {len(peakFreqs)} peaks (avg {len(peakFreqs)/len(slices)} peaks per slice)")
 
-                ax.hist(peakFreqs, bins = freqs)
-                ax.set_xscale('log')
-                ax.set_title(f"{specKind} Peaks ({methodName})")
 
-                if len(methods)*len(langs) == 1:
-                    ax.set_xlabel('frequency (Hz)')
-                    ax.set_ylabel('peak count')
-
-    else:
-        fig, axs = plt.subplots(len(langs) * len(methods), 2, layout="constrained", squeeze=False)
-        fig.set_figwidth(10)
-
-        if len(langs)*len(methods) > 1:
-            fig.set_figheight(10)
-
-        for langIndex, (lang, slices) in enumerate(langs.items()):
-            for specIndex, specKind in enumerate(['AMa', 'f0M']):
-                peakFreqs = []
-
-                for methodIndex, (methodName, method) in enumerate(methods.items()):
-
-                    for rec in slices.values():
-                        if specKind in rec:
-                            spectrum = rec[specKind]['spectrum']
-                            recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
-                            if len(recPeaks['locs']):
-                                peakFreqs.extend(freqs[recPeaks['locs']])
-
-                    # fit gaussian mixture over peaks
-                    minAic = np.inf
-                    minNComp = 0
-                    minG = None
-
-                    print(f"lang: {lang}, spectrum: {specKind}, method: {methodName}")
-                    print(f"found {len(peakFreqs)} peaks (avg {len(peakFreqs)/len(slices)} peaks per slice)")
-                    print("GMM fit:")
-                    for nComp in range(1, 8):
-                        g = mixture.GaussianMixture(n_components=nComp, covariance_type='full', random_state = 6)
-                        X = [[x] for x in np.log10(peakFreqs)]
-                        g.fit(X)
-
-                        aic = g.aic(np.asarray(X))
-                        print(f"  n={nComp}, aic={aic:.2f}")
-
-                        if aic < minAic:
-                            minNComp = nComp
-                            minAic = aic
-                            minG = g
-
-                            means = g.means_.ravel()
-                            covariances = g.covariances_.ravel()
-                            weights = g.weights_.ravel()
-
-                    print(f"GMM best fit: {minNComp}")
-                    print("")
-
-                    # compute sum of gaussian pdfs
-                    pdf = norm.pdf(np.log10(freqs), float(means[0]), np.sqrt(float(covariances[0])))*weights[0]
-                    for i in range(1, minNComp):
-                        pdf += norm.pdf(np.log10(freqs), float(means[i]), np.sqrt(float(covariances[i])))*weights[i]
-
-                    # scale by the total area of bins
-                    scale = len(peakFreqs)*(np.log10(freqs[1]) - np.log10(freqs[0]))
-
+                if not args.sum_langs:
                     ax = axs[langIndex*len(method)+methodIndex][specIndex]
-                    ax.plot(freqs, pdf * scale, color='red')
+                    title = f"{lang} {specKind} Peaks ({methodName})"
+                    labelAxes = len(methods)*len(langs) == 1
+                    plot_histogram_and_gmm(ax, freqs, peakFreqs, title, labelAxes)
 
-                    ax.text(0.01, 0.99, f"n = {minNComp}", verticalalignment='top',transform=ax.transAxes, color='red')
+                allLangFreqs.extend(peakFreqs)
 
-                    ax.hist(peakFreqs, bins = freqs)
-                    ax.set_xscale('log')
-                    ax.set_title(f"{lang} {specKind} Peaks ({methodName})")
-
-                    if len(methods)*len(langs) == 1:
-                        ax.set_xlabel('frequency (Hz)')
-                        ax.set_ylabel('peak count')
+            if args.sum_langs:
+                ax = axs[methodIndex][specIndex]
+                title = f"{specKind} Peaks ({methodName})"
+                plot_histogram_and_gmm(ax, freqs, allLangFreqs, title, labelAxes=True)
 
     plt.show()
 
@@ -1358,6 +1351,10 @@ if __name__ == "__main__":
     plotHistParser.add_argument("--sum-langs",
                                 action = "store_true",
                                 help = "aggregate all languages into a single histogram")
+
+    plotHistParser.add_argument('--only-ama',
+                                action = 'store_true',
+                                help = "plot only AMa histograms")
 
     plotHistParser.add_argument('--peak-count',
                                 type = int,
