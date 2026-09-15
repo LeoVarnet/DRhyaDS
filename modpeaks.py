@@ -406,8 +406,9 @@ def find_peaks_scipy(s, options, maxPeakCount):
 
     peaks = peaks[sortIdx][0:maxPeakCount]
     locs = locs[sortIdx][0:maxPeakCount]
+    prominences = prominences[sortIdx][0:maxPeakCount]
 
-    return locs, peaks
+    return locs, peaks, prominences
 
 def find_peaks_asd(s, options, maxPeakCount):
     """
@@ -431,8 +432,9 @@ def find_peaks_asd(s, options, maxPeakCount):
 
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
+    asd = asd[sortIdx][0:maxPeakCount]
 
-    return locs, peaks
+    return locs, peaks, asd
 
 def find_peaks_sda(s, options, maxPeakCount):
     """
@@ -456,8 +458,9 @@ def find_peaks_sda(s, options, maxPeakCount):
 
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
+    sda = sda[sortIdx][0:maxPeakCount]
 
-    return locs, peaks
+    return locs, peaks, sda
 
 def find_peaks_masdlr(s, options, maxPeakCount):
     """
@@ -482,8 +485,9 @@ def find_peaks_masdlr(s, options, maxPeakCount):
 
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
+    masd = masd[sortIdx][0:maxPeakCount]
 
-    return locs, peaks
+    return locs, peaks, masd
 
 def find_peaks_entropy(s, options, maxPeakCount):
     """
@@ -518,8 +522,9 @@ def find_peaks_entropy(s, options, maxPeakCount):
 
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
+    entropyDiff = entropyDiff[sortIdx][0:maxPeakCount]
 
-    return locs, peaks
+    return locs, peaks, entropyDiff
 
 def find_peaks_stddev(s, options, maxPeakCount):
     """
@@ -547,8 +552,9 @@ def find_peaks_stddev(s, options, maxPeakCount):
 
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
+    ndev = ndev[sortIdx][0:maxPeakCount]
 
-    return locs, peaks
+    return locs, peaks, ndev
 
 def find_peaks_iwv(s, options, maxPeakCount):
     """
@@ -580,8 +586,9 @@ def find_peaks_iwv(s, options, maxPeakCount):
 
     locs = locs[sortIdx][0:maxPeakCount]
     peaks = s[locs]
+    ivw = ivw[sortIdx][0:maxPeakCount]
 
-    return locs, peaks
+    return locs, peaks, ivw
 
 
 # Continuous Wavelet Transform Peak selection
@@ -674,11 +681,12 @@ def find_peaks_cwt(s, options, maxPeakCount):
     sortIdx = np.argsort(locs)
 
     ridge_lines = [ ridge_lines[i] for i in sortIdx]
+    ridge_len = [ridge_len[i] for i in sortIdx]
     locs = locs[sortIdx]
     peaks = s[locs] if len(locs) else []
     peak_scale_indices = peak_scale_indices[sortIdx]
 
-    return locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines
+    return locs, peaks, ridge_len, peak_scale_indices, scales, cwtData, ridge_lines
 
 #----------------------------------------------------------------------------------------------------
 # Find peaks in corpus' spectra using a set of methods
@@ -720,12 +728,12 @@ def find_peaks_for_spectrum(freqs,
         baseline = tmp - s
 
     # peak selection
-    locs, peaks, *rest = find_peaks(s, find_options, maxPeakCount)
+    locs, peaks, ratings, *rest = find_peaks(s, find_options, maxPeakCount)
 
     # re-adjust peaks on raw signal
     peaks = peaks - s[locs] + raw[locs] if len(locs) else []
 
-    peak_data = {"locs": locs, "peaks": peaks}
+    peak_data = {"locs": locs, "peaks": peaks, "ratings": ratings }
 
     if baseline_remove != None:
         peak_data.update({ "baseline": baseline })
@@ -1039,15 +1047,17 @@ def run_plot_peaks(args):
 
     plt.show()
 
-def plot_histogram_and_gmm(ax, freqs, peakFreqs, title, labelAxes=False):
+def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, title, labelAxes=False):
 
     # fit gaussian mixture over peaks
     minAic = np.inf
     minNComp = 0
     minG = None
 
+    components = range(1, 8) if gmmCount is None else [gmmCount]
+
     print("GMM fit:")
-    for nComp in range(1, 8):
+    for nComp in components:
         g = mixture.GaussianMixture(n_components=nComp, covariance_type='full', random_state = 6)
         X = [[x] for x in np.log10(peakFreqs)]
         g.fit(X)
@@ -1099,7 +1109,6 @@ def run_plot_histograms(args):
         exit(-1)
 
     # prepare subplots
-
     freqs = corpus['freqs']
 
     if args.lang == None:
@@ -1126,10 +1135,14 @@ def run_plot_histograms(args):
     for methodIndex, (methodName, method) in enumerate(methods.items()):
         for specIndex, specKind in enumerate(specKinds):
 
+            allNormalizedMin = 1
+            allNormalizedMax = 1
             allLangFreqs = []
 
             for langIndex, (lang, slices) in enumerate(langs.items()):
 
+                normalizedMin = 1
+                normalizedMax = 1
                 peakFreqs = []
 
                 for rec in slices.values():
@@ -1137,7 +1150,17 @@ def run_plot_histograms(args):
                         spectrum = rec[specKind]['spectrum']
                         recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
                         if len(recPeaks['locs']):
-                            peakFreqs.extend(freqs[recPeaks['locs']])
+                            if args.normalize_peaks:
+                                # normalized peak freqs to the freq of strongest peaks
+                                strongestIdx = np.argmax(recPeaks['ratings'])
+                                strongestFreq = freqs[recPeaks['locs'][strongestIdx]]
+                                normalizedPeakFreqs = freqs[recPeaks['locs']] / strongestFreq
+                                peakFreqs.extend(normalizedPeakFreqs)
+                                # extend the normalized freq bounds
+                                normalizedMin = np.minimum(normalizedMin, np.min(normalizedPeakFreqs))
+                                normalizedMax = np.maximum(normalizedMax, np.max(normalizedPeakFreqs))
+                            else:
+                                peakFreqs.extend(freqs[recPeaks['locs']])
 
                 print(f"lang: {lang}, spectrum: {specKind}, method: {methodName}")
                 print(f"found {len(peakFreqs)} peaks (avg {len(peakFreqs)/len(slices)} peaks per slice)")
@@ -1147,14 +1170,18 @@ def run_plot_histograms(args):
                     ax = axs[langIndex*len(method)+methodIndex][specIndex]
                     title = f"{lang} {specKind} Peaks ({methodName})"
                     labelAxes = len(methods)*len(langs) == 1
-                    plot_histogram_and_gmm(ax, freqs, peakFreqs, title, labelAxes)
+                    plotFreqs = np.geomspace(normalizedMin, normalizedMax) if args.normalize_peaks else freqs
+                    plot_histogram_and_gmm(ax, plotFreqs, peakFreqs, args.gmm_count, title, labelAxes)
 
                 allLangFreqs.extend(peakFreqs)
+                allNormalizedMin = np.minimum(allNormalizedMin, normalizedMin)
+                allNormalizedMax = np.maximum(allNormalizedMax, normalizedMax)
 
             if args.sum_langs:
                 ax = axs[methodIndex][specIndex]
                 title = f"{specKind} Peaks ({methodName})"
-                plot_histogram_and_gmm(ax, freqs, allLangFreqs, title, labelAxes=True)
+                plotFreqs = np.geomspace(normalizedMin, normalizedMax) if args.normalize_peaks else freqs
+                plot_histogram_and_gmm(ax, plotFreqs, allLangFreqs, args.gmm_count, title, labelAxes=True)
 
     plt.show()
 
@@ -1181,7 +1208,7 @@ def run_plot_cwt(args):
 
     cwtParams = defaultMethods['cwt']['selection'][1]
 
-    locs, peaks, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, cwtParams, args.peak_count)
+    locs, peaks, ridge_len, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, cwtParams, args.peak_count)
 
     print(f"freqs: {freqs[locs] if len(locs) else []}")
     print(f"peaks: {peaks}")
@@ -1360,6 +1387,15 @@ if __name__ == "__main__":
                                 type = int,
                                 default = 3,
                                 help = "max number of peaks to select from each spectra")
+
+    plotHistParser.add_argument('--gmm-count',
+                                type = int,
+                                default = None,
+                                help = "fix the number of gaussians to use for GMM fit")
+
+    plotHistParser.add_argument('--normalize-peaks',
+                                action = 'store_true',
+                                help = "normalize peak frequencies for each spectrum on the frequency of the most prominent peak")
 
     plotHistParser.set_defaults(func = run_plot_histograms)
 
