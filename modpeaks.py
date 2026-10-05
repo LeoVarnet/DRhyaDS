@@ -1077,16 +1077,35 @@ def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, title, labelAxes=Fals
     print(f"GMM best fit: {minNComp}")
     print("")
 
-    # compute sum of gaussian pdfs
+    # bootstrap
+    bootstrapMeans = []
+    for bootIdx in range(1,100):
+        resample = np.random.choice(peakFreqs, size=len(peakFreqs), replace=True)
+
+        g = mixture.GaussianMixture(n_components=minNComp, covariance_type='full', random_state = 6)
+        X = [[x] for x in np.log10(resample)]
+        g.fit(X)
+        bootstrapMeans.append(np.sort(g.means_.ravel()))
+
+    bootstrapMeans = np.array(bootstrapMeans)
+    bootstrapCI = np.percentile(bootstrapMeans, [2.5, 97.5], axis = 0)
+
+    #print(np.sort(means))
+    #print(bootstrapMeans)
+    #print(bootstrapCI)
+
+    # compute sum of gaussian pdfs and scale by the total area of bins
     pdf = norm.pdf(np.log10(freqs), float(means[0]), np.sqrt(float(covariances[0])))*weights[0]
     for i in range(1, minNComp):
         pdf += norm.pdf(np.log10(freqs), float(means[i]), np.sqrt(float(covariances[i])))*weights[i]
 
-    # scale by the total area of bins
     scale = len(peakFreqs)*(np.log10(freqs[1]) - np.log10(freqs[0]))
+    pdf = pdf * scale
 
-
-    ax.plot(freqs, pdf * scale, color='red')
+    ax.plot(freqs, pdf, color='red')
+    for i in range(0, minNComp):
+        y = np.max(pdf)
+        ax.plot(np.pow(10, bootstrapCI[:,i]), [y, y], color='orange', marker='.')
 
     ax.text(0.01, 0.99, f"n = {minNComp}", verticalalignment='top',transform=ax.transAxes, color='red')
 
