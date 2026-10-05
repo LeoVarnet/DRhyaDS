@@ -86,22 +86,31 @@ def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin, maxGrou
         if r[0] == 1:
             extendLen = int(min(len(r), (maxGroupLength - groupDuration)*sr))
             while extendLen < len(r):
-                groupGate.extend(r[:extendLen])
-                groupGate.extend([0, 0, 0])
-                groupDuration = 0
-                r = r[extendLen:]
-                extendLen = int(min(len(r), (maxGroupLength - groupDuration)*sr))
                 print("a:")
                 print(maxGroupLength)
                 print(groupDuration)
                 print(len(r))
                 print(extendLen)
 
+                groupGate.extend(r[:extendLen-2])
+                groupGate.extend([0, 0])
+                groupDuration = 0
+                r = r[extendLen:]
+                extendLen = int(min(len(r), (maxGroupLength - groupDuration)*sr))
+
             groupGate.extend(r)
             groupDuration += len(r) / sr
         elif groupDuration == 0:
             groupGate.extend(r)
         elif len(r) < minSilenceLength * sr or groupDuration < minGroupLength:
+            extendLen = int(min(len(r), (maxGroupLength - groupDuration)*sr))
+            while extendLen < len(r):
+                groupGate.extend([1]*(extendLen-2))
+                groupGate.extend([0, 0])
+                groupDuration = 0
+                r = r[extendLen:]
+                extendLen = int(min(len(r), (maxGroupLength - groupDuration)*sr))
+
             groupGate.extend([1]*len(r))
             groupDuration += len(r) / sr
         else:
@@ -120,6 +129,8 @@ def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin, maxGrou
         if groupGate[edges[-1]] == 1:
             # we finish with a ones run, so add the last end index
             edges = [*edges, len(groupGate)]
+
+    print(edges)
 
     # group edges by begin/end pairs
     groupIndices = list(zip(*[iter(edges)]*2))
