@@ -60,7 +60,7 @@ def f0M_from_signal(sig, sr):
 # silence-based slicing
 #--------------------------------------------------------------------
 
-def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin):
+def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin, maxGroupLength):
     """
         Slices sig into intonational groups based on silences. Each group is at least minGroupLenght long,
         and groups are separated by silences that are at least minSilenceLenght long.
@@ -84,6 +84,19 @@ def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin):
 
     for r in runs:
         if r[0] == 1:
+            extendLen = int(min(len(r), (maxGroupLength - groupDuration)*sr))
+            while extendLen < len(r):
+                groupGate.extend(r[:extendLen])
+                groupGate.extend([0, 0, 0])
+                groupDuration = 0
+                r = r[extendLen:]
+                extendLen = int(min(len(r), (maxGroupLength - groupDuration)*sr))
+                print("a:")
+                print(maxGroupLength)
+                print(groupDuration)
+                print(len(r))
+                print(extendLen)
+
             groupGate.extend(r)
             groupDuration += len(r) / sr
         elif groupDuration == 0:
@@ -109,27 +122,37 @@ def slice_on_silences(sig, sr, minSilenceLength, minGroupLength, margin):
             edges = [*edges, len(groupGate)]
 
     # group edges by begin/end pairs
-    groupIndices = zip(*[iter(edges)]*2)
+    groupIndices = list(zip(*[iter(edges)]*2))
 
-    # extend groups a little bit to make sure they start and end inside silence
-    groupIndices = [(max(0, b - int(sr*margin)), min(len(sig), e + int(sr*margin))) for b, e in groupIndices]
+    # extend groups a little bit to make sure they start and end inside silence, but make sure
+    # they don't overlap
+    extIndices = []
+    mlen = int(sr*margin)
 
-    return groupIndices
+    for idx, (b, e) in enumerate(groupIndices):
+        b = max(0, b - mlen) if (idx == 0 or b - mlen > groupIndices[idx-1][1]) else b
+        e = min(len(sig), e + mlen) if (idx+1 == len(groupIndices) or e + mlen < groupIndices[idx+1][0]) else e
+        extIndices.append((b, e))
+
+    return extIndices
 
 
-def make_slices(path, sliceDuration = None, sliceOnSilence = False):
+def make_slices(path, sliceDuration = None, sliceOnSilence = False, sliceMax = None):
 
     duration = librosa.get_duration(path = path)
 
     if sliceDuration is None:
         sliceDuration = duration
 
+    if sliceMax is None:
+        sliceMax = duration
+
     if not sliceOnSilence or sliceDuration is None:
         numSlices = int(math.ceil(duration / sliceDuration))
         slices = [(i*sliceDuration, min(duration, (i+1)*sliceDuration)) for i in range(numSlices)]
     else:
         sig, sr = librosa.load(path = path, sr = None)
-        slices = slice_on_silences(sig, sr, minSilenceLength = 0.1, minGroupLength = sliceDuration, margin = 0.01)
+        slices = slice_on_silences(sig, sr, minSilenceLength = 0.1, minGroupLength = sliceDuration, maxGroupLength = sliceMax,margin = 0.01)
         # convert to seconds
         slices = [(b / sr, e / sr) for (b, e) in slices]
 
@@ -197,7 +220,7 @@ def seconds_to_dhms(seconds):
 
     return days, hours, minutes, seconds
 
-def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, window=None):
+def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, sliceMax = None, window=None):
 
     result = dict()
     freqs = []
@@ -216,7 +239,7 @@ def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, win
         futures = []
 
         for recording in files:
-            slices = make_slices(os.path.join(dirPath, recording), sliceDuration, sliceOnSilence)
+            slices = make_slices(os.path.join(dirPath, recording), sliceDuration, sliceOnSilence, sliceMax)
             sliceCount += len(slices)
 
             for i, (b, e) in enumerate(slices):
@@ -254,7 +277,7 @@ def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, win
 
     return result
 
-def compute_spectra_for_single_file(path, sliceDuration = None, sliceOnSilence = False, window = None):
+def compute_spectra_for_single_file(path, sliceDuration = None, sliceOnSilence = False, sliceMax = None, window = None):
 
     result = dict()
     freqs = []
@@ -266,7 +289,7 @@ def compute_spectra_for_single_file(path, sliceDuration = None, sliceOnSilence =
 
     print(f"Processing {fileName}...", end = '', flush=True)
 
-    slices = make_slices(path, sliceDuration, sliceOnSilence)
+    slices = make_slices(path, sliceDuration, sliceOnSilence, sliceMax)
 
 
     # submit slices for processing
@@ -941,12 +964,20 @@ def run_compute_spectra(args):
     if os.path.isfile(args.input):
         # input is a single audio file
         print(f"Preprocessing single file {args.input}...")
-        corpus = compute_spectra_for_single_file(args.input, sliceDuration=args.slice, sliceOnSilence = args.slice_on_silence, window=args.window)
+        corpus = compute_spectra_for_single_file(args.input,
+                                                 sliceDuration=args.slice,
+                                                 sliceOnSilence = args.slice_on_silence,
+                                                 sliceMax = args.slice_max,
+                                                 window=args.window)
 
     elif os.path.isdir(args.input):
         # input is a corpus directory
         print("Preprocessing corpus...")
-        corpus = compute_spectra(args.input, sliceDuration=args.slice, sliceOnSilence = args.slice_on_silence, window=args.window)
+        corpus = compute_spectra(args.input,
+                                 sliceDuration=args.slice,
+                                 sliceOnSilence = args.slice_on_silence,
+                                 sliceMax = args.slice_max,
+                                 window=args.window)
 
     else:
         print(f"Error: couldn't find corpus {args.input}")
@@ -1289,7 +1320,7 @@ def run_plot_waveform(args):
     ax.margins(x=0)
 
     if args.show_slices:
-        slices = make_slices(args.file, args.slice, args.slice_on_silence)
+        slices = make_slices(args.file, args.slice, args.slice_on_silence, args.slice_max)
         slices = [(int(b*sr), int(e*sr)) for b, e in slices]
 
         print(slices)
@@ -1338,6 +1369,11 @@ if __name__ == "__main__":
     computeSpectraParser.add_argument("--slice-on-silence",
                                       action='store_true',
                                       help = "Automatically slice recordings based on silences. In this case, --slice controls the minimum duration of slices, and slices are not windowed.")
+
+    computeSpectraParser.add_argument("--slice-max",
+                                      default = None,
+                                      type = float,
+                                      help = "if --slice-on-silence is provided, sets the maximum duration of slices.")
 
     computeSpectraParser.add_argument("--window",
                                       default=None,
@@ -1461,6 +1497,12 @@ if __name__ == "__main__":
     plotWaveform.add_argument("--slice-on-silence",
                                       action='store_true',
                                       help = "Automatically slice recordings based on silences. In this case, --slice controls the minimum duration of slices.")
+
+    plotWaveform.add_argument("--slice-max",
+                              default = None,
+                              type = float,
+                              help = "if --slice-on-silence is provided, sets the maximum duration of slices.")
+
 
     plotWaveform.set_defaults(func = run_plot_waveform)
 
