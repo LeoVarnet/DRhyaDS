@@ -1154,8 +1154,15 @@ def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, title, labelAxes=Fals
     ax.hist(peakFreqs, bins = freqs)
     ax.set_xscale('log')
 
+    if args.normalize_peaks:
+        ymin, ymax = ax.get_ylim()
+        ax.set_ylim(ymin, ymax / 8)
+
     if labelAxes:
-        ax.set_xlabel('frequency (Hz)')
+        if args.normalize_peaks:
+            ax.set_xlabel('frequency relative to main peak (ratio)')
+        else:
+            ax.set_xlabel('frequency (Hz)')
         ax.set_ylabel('peak count')
 
     ax.set_title(title)
