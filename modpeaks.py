@@ -1106,67 +1106,68 @@ def run_plot_peaks(args):
 
     plt.show()
 
-def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, title, labelAxes=False):
+def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, title, labelAxes=False, no_gmm=False):
 
-    # fit gaussian mixture over peaks
-    minAic = np.inf
-    minNComp = 0
-    minG = None
+    if not no_gmm:
+        # fit gaussian mixture over peaks
+        minAic = np.inf
+        minNComp = 0
+        minG = None
 
-    components = range(1, 8) if gmmCount is None else [gmmCount]
+        components = range(1, 8) if gmmCount is None else [gmmCount]
 
-    print("GMM fit:")
-    for nComp in components:
-        g = mixture.GaussianMixture(n_components=nComp, covariance_type='full', random_state = 6)
-        X = [[x] for x in np.log10(peakFreqs)]
-        g.fit(X)
+        print("GMM fit:")
+        for nComp in components:
+            g = mixture.GaussianMixture(n_components=nComp, covariance_type='full', random_state = 6)
+            X = [[x] for x in np.log10(peakFreqs)]
+            g.fit(X)
 
-        aic = g.aic(np.asarray(X))
-        print(f"  n={nComp}, aic={aic:.2f}")
+            aic = g.aic(np.asarray(X))
+            print(f"  n={nComp}, aic={aic:.2f}")
 
-        if aic < minAic:
-            minNComp = nComp
-            minAic = aic
-            minG = g
+            if aic < minAic:
+                minNComp = nComp
+                minAic = aic
+                minG = g
 
-            means = g.means_.ravel()
-            covariances = g.covariances_.ravel()
-            weights = g.weights_.ravel()
+                means = g.means_.ravel()
+                covariances = g.covariances_.ravel()
+                weights = g.weights_.ravel()
 
-    print(f"GMM best fit: {minNComp}")
-    print("")
+        print(f"GMM best fit: {minNComp}")
+        print("")
 
-    # bootstrap
-    bootstrapMeans = []
-    for bootIdx in range(1,100):
-        resample = np.random.choice(peakFreqs, size=len(peakFreqs), replace=True)
+        # bootstrap
+        bootstrapMeans = []
+        for bootIdx in range(1,100):
+            resample = np.random.choice(peakFreqs, size=len(peakFreqs), replace=True)
 
-        g = mixture.GaussianMixture(n_components=minNComp, covariance_type='full', random_state = 6)
-        X = [[x] for x in np.log10(resample)]
-        g.fit(X)
-        bootstrapMeans.append(np.sort(g.means_.ravel()))
+            g = mixture.GaussianMixture(n_components=minNComp, covariance_type='full', random_state = 6)
+            X = [[x] for x in np.log10(resample)]
+            g.fit(X)
+            bootstrapMeans.append(np.sort(g.means_.ravel()))
 
-    bootstrapMeans = np.array(bootstrapMeans)
-    bootstrapCI = np.percentile(bootstrapMeans, [2.5, 97.5], axis = 0)
+        bootstrapMeans = np.array(bootstrapMeans)
+        bootstrapCI = np.percentile(bootstrapMeans, [2.5, 97.5], axis = 0)
 
-    #print(np.sort(means))
-    #print(bootstrapMeans)
-    #print(bootstrapCI)
+        #print(np.sort(means))
+        #print(bootstrapMeans)
+        #print(bootstrapCI)
 
-    # compute sum of gaussian pdfs and scale by the total area of bins
-    pdf = norm.pdf(np.log10(freqs), float(means[0]), np.sqrt(float(covariances[0])))*weights[0]
-    for i in range(1, minNComp):
-        pdf += norm.pdf(np.log10(freqs), float(means[i]), np.sqrt(float(covariances[i])))*weights[i]
+        # compute sum of gaussian pdfs and scale by the total area of bins
+        pdf = norm.pdf(np.log10(freqs), float(means[0]), np.sqrt(float(covariances[0])))*weights[0]
+        for i in range(1, minNComp):
+            pdf += norm.pdf(np.log10(freqs), float(means[i]), np.sqrt(float(covariances[i])))*weights[i]
 
-    scale = len(peakFreqs)*(np.log10(freqs[1]) - np.log10(freqs[0]))
-    pdf = pdf * scale
+        scale = len(peakFreqs)*(np.log10(freqs[1]) - np.log10(freqs[0]))
+        pdf = pdf * scale
 
-    ax.plot(freqs, pdf, color='red')
-    for i in range(0, minNComp):
-        y = np.max(pdf)
-        ax.plot(np.pow(10, bootstrapCI[:,i]), [y, y], color='orange', marker='.')
+        ax.plot(freqs, pdf, color='red')
+        for i in range(0, minNComp):
+            y = np.max(pdf)
+            ax.plot(np.pow(10, bootstrapCI[:,i]), [y, y], color='orange', marker='.')
 
-    ax.text(0.01, 0.99, f"n = {minNComp}", verticalalignment='top',transform=ax.transAxes, color='red')
+        ax.text(0.01, 0.99, f"n = {minNComp}", verticalalignment='top',transform=ax.transAxes, color='red')
 
     ax.hist(peakFreqs, bins = freqs)
     ax.set_xscale('log')
@@ -1256,7 +1257,7 @@ def run_plot_histograms(args):
                     title = f"{lang} {specKind} Peaks ({methodName})"
                     labelAxes = len(methods)*len(langs) == 1
                     plotFreqs = np.geomspace(normalizedMin, normalizedMax) if args.normalize_peaks else freqs
-                    plot_histogram_and_gmm(ax, plotFreqs, peakFreqs, args.gmm_count, title, labelAxes)
+                    plot_histogram_and_gmm(ax, plotFreqs, peakFreqs, args.gmm_count, title, labelAxes, args.no_gmm)
 
                 allLangFreqs.extend(peakFreqs)
                 allNormalizedMin = np.minimum(allNormalizedMin, normalizedMin)
@@ -1486,6 +1487,10 @@ if __name__ == "__main__":
     plotHistParser.add_argument('--normalize-peaks',
                                 action = 'store_true',
                                 help = "normalize peak frequencies for each spectrum on the frequency of the most prominent peak")
+
+    plotHistParser.add_argument('--no-gmm',
+                                action = 'store_true',
+                                help = 'do not fit gaussian mixture model')
 
     plotHistParser.set_defaults(func = run_plot_histograms)
 
