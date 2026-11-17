@@ -1135,7 +1135,9 @@ def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, title, labelAxes=Fals
                 weights = g.weights_.ravel()
 
         print(f"GMM best fit: {minNComp}")
-        print("")
+        print("GMM params:")
+        for i in range(0, minNComp):
+            print(f"  mean: {means[i]}, cov: {covariances[i]}, weight: {weights[i]}")
 
         # bootstrap
         bootstrapMeans = []
@@ -1150,9 +1152,9 @@ def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, title, labelAxes=Fals
         bootstrapMeans = np.array(bootstrapMeans)
         bootstrapCI = np.percentile(bootstrapMeans, [2.5, 97.5], axis = 0)
 
-        #print(np.sort(means))
-        #print(bootstrapMeans)
-        #print(bootstrapCI)
+        print(f"Bootstrap CIs: ")
+        for i in range(0, minNComp):
+            print(f"  {bootstrapCI[:,i]}")
 
         # compute sum of gaussian pdfs and scale by the total area of bins
         pdf = norm.pdf(np.log10(freqs), float(means[0]), np.sqrt(float(covariances[0])))*weights[0]
