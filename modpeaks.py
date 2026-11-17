@@ -237,6 +237,8 @@ def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, sli
     freqs = []
 
     print(f"slicing: {'auto' if sliceOnSilence else 'fixed'}, min slice length: {sliceDuration}, window: {window}")
+    # record slices durations for stats
+    durations = []
 
     for lang in [x for x in os.listdir(corpusDir) if x.startswith(".") == False]:
         print(f"Processing lang {lang}...", end = '', flush=True)
@@ -252,6 +254,7 @@ def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, sli
         for recording in files:
             slices = make_slices(os.path.join(dirPath, recording), sliceDuration, sliceOnSilence, sliceMax)
             sliceCount += len(slices)
+            durations.extend([e - b for (b, e) in slices])
 
             for i, (b, e) in enumerate(slices):
                 f = executor.submit(compute_spectra_from_slice, dirPath, recording, i, b, e - b, window)
@@ -281,8 +284,22 @@ def compute_spectra(corpusDir, sliceDuration = None, sliceOnSilence = False, sli
 
         result[lang] = specDict
 
+    print(f"slice stats:")
+    print(f"  min: {np.min(durations)}")
+    print(f"  max: {np.min(durations)}")
+    print(f"  mean: {np.min(durations)}")
+    print(f"  std: {np.min(durations)}")
+
+    sliceStats = {
+        "min": np.min(durations),
+        "max": np.max(durations),
+        "mean": np.mean(durations),
+        "std": np.std(durations),
+    }
+
     result = {
         "freqs": globalFreqs,
+        "sliceStats": sliceStats,
         "langs": result,
     }
 
