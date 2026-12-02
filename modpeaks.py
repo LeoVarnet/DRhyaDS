@@ -746,7 +746,9 @@ def find_peaks_cwt(s, options, maxPeakCount):
 def find_peaks_for_spectrum(freqs,
                             spectrum,
                             method,
-                            maxPeakCount):
+                            maxPeakCount,
+                            trim_low,
+                            trim_high):
 
     find_peaks = method["selection"][0]
     find_options = method["selection"][1]
@@ -779,7 +781,14 @@ def find_peaks_for_spectrum(freqs,
         baseline = tmp - s
 
     # peak selection
-    locs, peaks, ratings, *rest = find_peaks(s, find_options, maxPeakCount)
+    trimLowIndex = np.argmax(freqs >= trim_low)
+    trimHighIndex = np.argmax(freqs > trim_high) if trim_high != 0 else len(freqs)
+    if trimHighIndex == 0:
+        trimHighIndex = len(freqs)
+    trimS = s[trimLowIndex: trimHighIndex]
+
+    locs, peaks, ratings, *rest = find_peaks(trimS, find_options, maxPeakCount)
+    locs += trimLowIndex
 
     # re-adjust peaks on raw signal
     peaks = peaks - s[locs] + raw[locs] if len(locs) else []
@@ -795,7 +804,7 @@ def find_peaks_for_spectrum(freqs,
 
     return peak_data
 
-def find_peaks_from_corpus(corpus, methods, maxPeakCount):
+def find_peaks_from_corpus(corpus, methods, maxPeakCount, trimLow, trimHigh):
 
     freqs = corpus["freqs"]
     langs = corpus["langs"]
@@ -808,7 +817,7 @@ def find_peaks_from_corpus(corpus, methods, maxPeakCount):
                 AMaPeaks = dict()
 
                 for method_name, method in methods.items():
-                    peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], method, maxPeakCount)
+                    peak_data = find_peaks_for_spectrum(freqs, AMa['spectrum'], method, maxPeakCount, trimLow, trimHigh)
                     AMaPeaks.update({method_name: peak_data})
 
                 AMa['peaks'] = AMaPeaks
@@ -819,7 +828,7 @@ def find_peaks_from_corpus(corpus, methods, maxPeakCount):
                 f0MPeaks = dict()
 
                 for method_name, method in methods.items():
-                    peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], method, maxPeakCount)
+                    peak_data = find_peaks_for_spectrum(freqs, f0M['spectrum'], method, maxPeakCount, trimLow, trimHigh)
                     f0MPeaks.update({method_name: peak_data})
 
                 f0M['peaks'] = f0MPeaks
@@ -1030,7 +1039,7 @@ def load_spectra(path):
 def run_store_peaks(args):
     corpus = load_spectra(args.spectra)
 
-    corpusWithPeaks = find_peaks_from_corpus(corpus, defaultMethods, args.peak_count)
+    corpusWithPeaks = find_peaks_from_corpus(corpus, defaultMethods, args.peak_count, args.trim_low, args.trim_high)
 
     print(f"Writing results to {args.out} ...", end='', flush=True)
     with open(args.out, 'w') as f:
@@ -1074,7 +1083,7 @@ def run_plot_peaks(args):
         for specIndex, specKind in enumerate(spectraKinds):
             if specKind in rec:
                 spectrum = rec[specKind]['spectrum']
-                peaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
+                peaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count, args.trim_low, args.trim_high)
 
                 ax = axs[methodIndex][specIndex]
 
@@ -1236,7 +1245,7 @@ def run_plot_histograms(args):
                 for rec in slices.values():
                     if specKind in rec:
                         spectrum = rec[specKind]['spectrum']
-                        recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count)
+                        recPeaks = find_peaks_for_spectrum(freqs, spectrum, method, args.peak_count, args.trim_low, args.trim_high)
                         if len(recPeaks['locs']):
                             if args.normalize_peaks:
                                 # normalized peak freqs to the freq of strongest peaks
@@ -1294,9 +1303,18 @@ def run_plot_cwt(args):
 
     s = 10*np.log10(spectrum)
 
+    trimLowIndex = np.argmax(freqs >= args.trim_low)
+    trimHighIndex = np.argmax(freqs > args.trim_high) if args.trim_high != 0 else len(freqs)
+    if trimHighIndex == 0:
+        trimHighIndex = len(freqs)
+
+    trimS = s[trimLowIndex: trimHighIndex]
+    trimFreqs = freqs[trimLowIndex: trimHighIndex]
+
     cwtParams = defaultMethods['cwt']['selection'][1]
 
-    locs, peaks, ridge_len, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(s, cwtParams, args.peak_count)
+    locs, peaks, ridge_len, peak_scale_indices, scales, cwtData, ridge_lines = find_peaks_cwt(trimS, cwtParams, args.peak_count)
+    locs += trimLowIndex
 
     print(f"freqs: {freqs[locs] if len(locs) else []}")
     print(f"peaks: {peaks}")
@@ -1305,7 +1323,7 @@ def run_plot_cwt(args):
     peak_colors=['red', 'green', 'blue', 'orange', 'purple'][0:len(locs)]
 
     # show spectrum
-    ax0.plot(freqs, s)
+    ax0.plot(trimFreqs, trimS)
     if len(locs):
         ax0.scatter(freqs[locs], peaks, marker=7, c=peak_colors)
 
@@ -1315,12 +1333,12 @@ def run_plot_cwt(args):
     ax0.set_ylabel('Amplitude (dB)')
 
     # show ridge lines
-    Y = np.repeat(np.transpose([np.arange(0, len(scales))]), repeats = len(freqs), axis=1)
-    X = np.repeat(np.asarray([freqs]), repeats = len(scales), axis=0)
+    Y = np.repeat(np.transpose([np.arange(0, len(scales))]), repeats = len(trimFreqs), axis=1)
+    X = np.repeat(np.asarray([trimFreqs]), repeats = len(scales), axis=0)
     ax1.pcolormesh(X, Y, cwtData)
 
     for i in range(0, len(locs)):
-        ax1.plot(freqs[ridge_lines[i][1]], ridge_lines[i][0], color=peak_colors[i])
+        ax1.plot(trimFreqs[ridge_lines[i][1]], ridge_lines[i][0], color=peak_colors[i])
 
     if len(locs):
         ax1.scatter(freqs[locs], peak_scale_indices, marker=7, c=peak_colors)
@@ -1454,6 +1472,16 @@ if __name__ == "__main__":
                                    default = 3,
                                    help = "max number of peaks to select from each spectra")
 
+    plotSpectraParser.add_argument("--trim-low",
+                                   type = float,
+                                   default = 0,
+                                   help = "trim frequencies below that bound before computing peaks. Ignored if zero.")
+
+    plotSpectraParser.add_argument("--trim-high",
+                                   type = float,
+                                   default = 0,
+                                   help = "trim frequencies above that bound before computing peaks. Ignored if zero.")
+
     plotSpectraParser.set_defaults(func = run_plot_peaks)
 
     # plot-histogram command
@@ -1494,6 +1522,16 @@ if __name__ == "__main__":
                                 action = 'store_true',
                                 help = 'do not fit gaussian mixture model')
 
+    plotHistParser.add_argument("--trim-low",
+                                type = float,
+                                default = 0,
+                                help = "trim frequencies below that bound before computing peaks. Ignored if zero.")
+
+    plotHistParser.add_argument("--trim-high",
+                                type = float,
+                                default = 0,
+                                help = "trim frequencies above that bound before computing peaks. Ignored if zero.")
+
     plotHistParser.set_defaults(func = run_plot_histograms)
 
     # plot-cwt
@@ -1510,6 +1548,16 @@ if __name__ == "__main__":
                                     type = int,
                                     default = 3,
                                     help = "max number of peaks to select from each spectra")
+
+    debugPlotCWTParser.add_argument("--trim-low",
+                                   type = float,
+                                   default = 0,
+                                   help = "trim frequencies below that bound before computing peaks. Ignored if zero.")
+
+    debugPlotCWTParser.add_argument("--trim-high",
+                                   type = float,
+                                   default = 0,
+                                   help = "trim frequencies above that bound before computing peaks. Ignored if zero.")
 
     debugPlotCWTParser.set_defaults(func = run_plot_cwt)
 
@@ -1562,6 +1610,16 @@ if __name__ == "__main__":
 
     findPeaksParser.add_argument("spectra",
                                  help = "input spectra file, as produced by the compute-spectra command")
+
+    findPeaksParser.add_argument("--trim-low",
+                                   type = float,
+                                   default = 0,
+                                   help = "trim frequencies below that bound before computing peaks. Ignored if zero.")
+
+    findPeaksParser.add_argument("--trim-high",
+                                   type = float,
+                                   default = 0,
+                                   help = "trim frequencies above that bound before computing peaks. Ignored if zero.")
 
     findPeaksParser.set_defaults(func = run_store_peaks)
 
