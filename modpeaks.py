@@ -1106,7 +1106,7 @@ def run_plot_peaks(args):
 
     plt.show()
 
-def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, title, labelAxes=False, no_gmm=False):
+def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, reliable_lower_bound, title, labelAxes=False, no_gmm=False):
 
     if not no_gmm:
         # fit gaussian mixture over peaks
@@ -1185,6 +1185,11 @@ def plot_histogram_and_gmm(ax, freqs, peakFreqs, gmmCount, title, labelAxes=Fals
             ax.set_xlabel('frequency (Hz)')
         ax.set_ylabel('peak count')
 
+    if reliable_lower_bound !=0:
+        xmin, xmax = ax.get_xlim()
+        ax.axvspan(1e-12, reliable_lower_bound, color='blue', alpha=0.2, zorder=0)
+        ax.set_xlim(xmin, xmax)
+
     ax.set_title(title)
 
 
@@ -1259,7 +1264,7 @@ def run_plot_histograms(args):
                     title = f"{lang} {specKind} Peaks ({methodName})"
                     labelAxes = len(methods)*len(langs) == 1
                     plotFreqs = np.geomspace(normalizedMin, normalizedMax) if args.normalize_peaks else freqs
-                    plot_histogram_and_gmm(ax, plotFreqs, peakFreqs, args.gmm_count, title, labelAxes, args.no_gmm)
+                    plot_histogram_and_gmm(ax, plotFreqs, peakFreqs, args.gmm_count, args.reliable_lower_bound, title, labelAxes, args.no_gmm)
 
                 allLangFreqs.extend(peakFreqs)
                 allNormalizedMin = np.minimum(allNormalizedMin, normalizedMin)
@@ -1269,7 +1274,7 @@ def run_plot_histograms(args):
                 ax = axs[methodIndex][specIndex]
                 title = f"{specKind} Peaks ({methodName})"
                 plotFreqs = np.geomspace(normalizedMin, normalizedMax) if args.normalize_peaks else freqs
-                plot_histogram_and_gmm(ax, plotFreqs, allLangFreqs, args.gmm_count, title, labelAxes=True)
+                plot_histogram_and_gmm(ax, plotFreqs, allLangFreqs, args.gmm_count, args.reliable_lower_bound, title, labelAxes=True)
 
     plt.show()
 
@@ -1492,7 +1497,12 @@ if __name__ == "__main__":
 
     plotHistParser.add_argument('--no-gmm',
                                 action = 'store_true',
-                                help = 'do not fit gaussian mixture model')
+                                help = 'do not fit gaussian mixture model')    
+
+    plotHistParser.add_argument('--reliable-lower-bound',
+                                type = float,
+                                default = 0,
+                                help = 'set a shaded region in the lower frequencies, to indicate a reliable region with the desired lower bound')
 
     plotHistParser.set_defaults(func = run_plot_histograms)
 
