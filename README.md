@@ -78,7 +78,12 @@ python modpeaks.py plot-histograms [--lang LANG]
                                    [--sum-langs]
                                    [--peak-count PEAK_COUNT]
                                    [--gmm-count GMM_COUNT]
-                                   [--normalize-peaks] spectra.json
+                                   [--normalize-peaks]
+                                   [--trim-low TRIM_LOW]
+                                   [--trim-high TRIM_HIGH]
+                                   [--no-gmm]
+                                   [--reliable-lower-bound RELIABLE_LOWER_BOUND]
+                                   spectra.json
 ```
 
 - `spectra.json` is a spectra file generated with the `compute-spectra` command.
