@@ -93,7 +93,10 @@ python modpeaks.py plot-histograms [--lang LANG]
 - `--sum-langs` plots a single histogram (per method/spectrum type) that aggregates peaks accross all languages.
 - `--peak-count` specifies the maximum number of peaks to retain per spectrum.
 - `--gmm-count` specifies a fixed number of gaussian to fit to each histogram. If left undefined, `modpeaks` tries to fit gaussian mixture models with 1 to 7 gaussian, and retains the best fit according to the akaike information criterion.
-- `--normalize-peaks` normalizes the frequencies of the peaks of each spectrum on the frequency of its strongest peak. 
+- `--normalize-peaks` normalizes the frequencies of the peaks of each spectrum on the frequency of its strongest peak.
+- `--trim-high` and `--trim-low` restrict the search range for the peaks
+- `--no-gmm` avoids plotting the gaussian mixture model
+- `--reliable-lower-bound` displays the unreliable frequencies as a shaded area
 
 You must use at least one of `--lang` or `--method` arguments.
 
