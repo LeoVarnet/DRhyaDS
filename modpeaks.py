@@ -1101,7 +1101,7 @@ def run_plot_peaks(args):
                     # filter the spectrum with a lowpass filter
                     sos = scipy.signal.butter(6, Wn = 0.1, btype='lowpass', output='sos')
                     filtered = scipy.signal.sosfiltfilt(sos, logSpec)
-                    ax.plot(freqs, filtered, ls='--', color='green')
+                    ax.plot(freqs, filtered, ls='--', color='black')
 
                 if len(locs):
                     ax.scatter(freqs[locs], [np.max(logSpec)]*len(peakValues), marker=7, c='red', s=80)
@@ -1330,7 +1330,14 @@ def run_plot_cwt(args):
     # show spectrum
     ax0.plot(trimFreqs, trimS)
     if len(locs):
-        ax0.scatter(freqs[locs], peaks, marker=7, c=peak_colors)
+        #ax0.scatter(freqs[locs], peaks, marker=7, c=peak_colors)
+        ax0.scatter(freqs[locs], [np.max(s)]*len(peaks), marker=7, c=peak_colors, s=80)
+
+    if args.show_filtered:
+        # filter the spectrum with a lowpass filter
+        sos = scipy.signal.butter(6, Wn = 0.1, btype='lowpass', output='sos')
+        filtered = scipy.signal.sosfiltfilt(sos, s)
+        ax0.plot(freqs, filtered, ls='--', color='black')
 
     ax0.set_xscale('log')
     ax0.xaxis.set_major_locator(ticker.LogLocator(base=10))
@@ -1568,6 +1575,10 @@ if __name__ == "__main__":
                                    type = float,
                                    default = 0,
                                    help = "trim frequencies above that bound before computing peaks. Ignored if zero.")
+
+    debugPlotCWTParser.add_argument("--show-filtered",
+                                   action = 'store_true',
+                                   help = "show a filtered version of the spectrum")
 
     debugPlotCWTParser.set_defaults(func = run_plot_cwt)
 
